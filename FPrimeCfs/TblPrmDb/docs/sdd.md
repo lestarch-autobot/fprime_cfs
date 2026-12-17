@@ -310,11 +310,11 @@ Unit tests link the component against stub implementations of the `CFE_TBL_*` ca
 
 | Test | Description | Requirements |
 |---|---|---|
-| L2-1 | Shows a table loaded, validated and activated from the ground replaces the stored values. | REQ-TblPrmDb-010, REQ-TblPrmDb-011 |
+| L2-1 | Shows a table loaded, validated and activated from the ground is announced, stores a later set, and is served after the next restart. | REQ-TblPrmDb-010, REQ-TblPrmDb-011 |
 | L3-1 | Shows a saved parameter value is served to its component after a cFE processor reset. | REQ-TblPrmDb-013 |
 | L3-2 | Shows the latest of two saved values is served after a cFE processor reset. | REQ-TblPrmDb-013 |
 | L3-3 | Shows values dumped to the table file are served after a power-on reset. | REQ-TblPrmDb-012 |
-| L4-1 | Shows 50 consecutive saves are each stored without a Table Services error. | REQ-TblPrmDb-013 |
+| L4-1 | Shows the last of 50 consecutive saves is served after a processor reset, with no Table Services error. | REQ-TblPrmDb-013 |
 | L5-1 | Shows a ground image whose used-slot count exceeds the capacity is not activated. | REQ-TblPrmDb-008 |
 | L5-2 | Shows a ground image holding one parameter ID in two used slots is not activated. | REQ-TblPrmDb-008 |
 | L6-1 | Shows the component starts with an empty table when the table file is absent. | REQ-TblPrmDb-025 |
