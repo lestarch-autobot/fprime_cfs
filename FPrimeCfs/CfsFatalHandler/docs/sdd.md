@@ -7,6 +7,18 @@ application. When a FATAL event is announced, it stops the hosting cFS applicati
 Executive Services (ES). The cFS process, the cFE core services and every other cFS application
 keep running.
 
+## Differences from `Svc.FatalHandler` and a Normal Shutdown
+
+| Topic | `Svc.FatalHandler` (Linux) / normal shutdown | `CfsFatalHandler` |
+|---|---|---|
+| Scope of the stop | `raise(SIGABRT)` then `exit(1)`: the whole cFS process ends | `CFE_ES_ExitApp(CFE_ES_RunStatus_APP_ERROR)`: only the hosting application ends |
+| Topology teardown | A normal shutdown leaves `CFE_ES_RunLoop` and runs `teardownTopology` | `teardownTopology` does not run; ES deletes the application's tasks and resources |
+| Calling task | Not applicable | Called on the task that announced the FATAL, which is usually an ES child task |
+
+`cfe_es.h` says `CFE_ES_ExitApp` "should be called from the main app task" so that ES reports
+application counters correctly. That note concerns counters only. ES resolves the application from
+the calling task's ES record, so the call stops the application from the main task or a child task.
+
 ## Requirements
 
 | ID | Requirement | Verification |
