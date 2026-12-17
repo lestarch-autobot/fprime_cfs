@@ -96,7 +96,6 @@ void TblPrmDbTester::stageActivation(const TblPrmDbTable& image) {
 void TblPrmDbTester::expectState(TblPrmDb_TableState state) {
     ASSERT_GE(this->tlmHistory_TableState->size(), 1U);
     ASSERT_EQ(this->tlmHistory_TableState->at(this->tlmHistory_TableState->size() - 1).arg, state);
-    ASSERT_EQ(this->component.m_state, state);
 }
 
 // ----------------------------------------------------------------------
@@ -122,22 +121,22 @@ void TblPrmDbTester::testGetAbsent() {
     ASSERT_EQ(val.getSize(), 1U);
     ASSERT_EQ(val.getBuffAddr()[0], MARKER);
     // An ID left in an unused slot is absent
-    CfeTblStub::state().active.slots[SLOT_CAPACITY - 1].id = ID_ABSENT;
+    CfeTblStub::state().active().slots[SLOT_CAPACITY - 1].id = ID_ABSENT;
     ASSERT_EQ(this->get(ID_ABSENT, val), Fw::ParamValid::INVALID);
     // A slot whose size exceeds the slot value size is absent data
-    CfeTblStub::state().active.slots[0].size = SLOT_VALUE_SIZE + 1;
+    CfeTblStub::state().active().slots[0].size = SLOT_VALUE_SIZE + 1;
     ASSERT_EQ(this->get(ID_A, val), Fw::ParamValid::INVALID);
     ASSERT_EQ(val.getBuffAddr()[0], MARKER);
     // A used count above the capacity is bounded to the capacity
-    CfeTblStub::state().active.slots[0].size = 4;
-    CfeTblStub::state().active.numUsed = SLOT_CAPACITY + 100;
+    CfeTblStub::state().active().slots[0].size = 4;
+    CfeTblStub::state().active().numUsed = SLOT_CAPACITY + 100;
     this->expectValue(ID_A, 0x11, 4);
     ASSERT_EQ(this->get(0x5555, val), Fw::ParamValid::INVALID);
 }
 
 void TblPrmDbTester::testSetNew() {
     this->setupEmpty();
-    const TblPrmDbTable& table = CfeTblStub::state().active;
+    const TblPrmDbTable& table = CfeTblStub::state().active();
     ASSERT_EQ(table.numUsed, 0U);
     this->set(ID_A, 0x11, 4);
     ASSERT_EQ(table.numUsed, 1U);
@@ -156,7 +155,7 @@ void TblPrmDbTester::testSetNew() {
 
 void TblPrmDbTester::testSetExisting() {
     this->setupEmpty();
-    const TblPrmDbTable& table = CfeTblStub::state().active;
+    const TblPrmDbTable& table = CfeTblStub::state().active();
     this->set(ID_A, 0x11, 8);
     this->set(ID_B, 0x22, 4);
     this->set(ID_A, 0x33, 2);
@@ -178,7 +177,7 @@ void TblPrmDbTester::testSetReportsModified() {
     this->set(ID_A, 0x11, 4);
     ASSERT_EQ(stub.modifiedCount, 1U);
     // The Critical Data Store copy holds the value after the call
-    ASSERT_EQ(std::memcmp(&stub.cds, &stub.active, sizeof stub.cds), 0);
+    ASSERT_EQ(std::memcmp(&stub.cds, &stub.active(), sizeof stub.cds), 0);
     this->set(ID_A, 0x12, 4);
     ASSERT_EQ(stub.modifiedCount, 2U);
     ASSERT_EQ(stub.cds.slots[0].value[0], 0x12);
@@ -232,6 +231,8 @@ void TblPrmDbTester::testSetupRecoveredValid() {
     ASSERT_EQ(stub.releaseCount, 1U);
     ASSERT_EQ(stub.getAddressCount, 2U);
     ASSERT_EQ(stub.addressHeld, 1U);
+    // The served address is the active buffer, not the one a load or update left
+    ASSERT_EQ(this->component.m_table, &stub.active());
     ASSERT_EVENTS_SIZE(1);
     ASSERT_EVENTS_TableLoaded(0, TblPrmDb_TableSource::RECOVERED);
     ASSERT_TLM_SIZE(1);
@@ -350,6 +351,8 @@ void TblPrmDbTester::testTickNothingPending() {
     ASSERT_EQ(stub.validateCount, 0U);
     ASSERT_EQ(stub.updateCount, 0U);
     ASSERT_EQ(stub.addressHeld, 1U);
+    // The served address is the active buffer, not the one a load or update left
+    ASSERT_EQ(this->component.m_table, &stub.active());
     ASSERT_EVENTS_SIZE(0);
     ASSERT_TLM_SIZE(0);
 }
@@ -368,6 +371,8 @@ void TblPrmDbTester::testTickValidates() {
     // The active table is still held and served
     ASSERT_EQ(stub.releaseCount, 0U);
     ASSERT_EQ(stub.addressHeld, 1U);
+    // The served address is the active buffer, not the one a load or update left
+    ASSERT_EQ(this->component.m_table, &stub.active());
     ASSERT_EQ(stub.updateCount, 0U);
     this->expectValue(ID_A, 0x11, 4);
     ASSERT_EVENTS_SIZE(0);
@@ -388,6 +393,8 @@ void TblPrmDbTester::testTickActivates() {
     ASSERT_EQ(stub.updateCount, 1U);
     ASSERT_FALSE(stub.updateWithAddressHeld);
     ASSERT_EQ(stub.addressHeld, 1U);
+    // The served address is the active buffer, not the one a load or update left
+    ASSERT_EQ(this->component.m_table, &stub.active());
     // The new table is served; the old value is gone
     this->expectValue(ID_B, 0x77, 5);
     Fw::ParamBuffer val;
@@ -400,7 +407,7 @@ void TblPrmDbTester::testTickActivates() {
     this->expectState(TblPrmDb_TableState::FROM_GROUND);
     // A set after the activation goes to the new table
     this->set(ID_A, 0x12, 4);
-    ASSERT_EQ(stub.active.numUsed, 2U);
+    ASSERT_EQ(stub.active().numUsed, 2U);
     // A second activation is announced again
     putSlot(image, 0, ID_B, 0x78, 5);
     this->stageActivation(image);
@@ -419,13 +426,13 @@ void TblPrmDbTester::testSetTableFull() {
     }
     ASSERT_EVENTS_SIZE(0);
     CfeTblStub::State& stub = CfeTblStub::state();
-    const TblPrmDbTable before = stub.active;
+    const TblPrmDbTable before = stub.active();
     const U32 modifiedCount = stub.modifiedCount;
     this->set(ID_ABSENT, 0xAA, 4);
     ASSERT_EVENTS_SIZE(1);
     ASSERT_EVENTS_TableFull_SIZE(1);
     ASSERT_EVENTS_TableFull(0, ID_ABSENT);
-    ASSERT_EQ(std::memcmp(&before, &stub.active, sizeof before), 0);
+    ASSERT_EQ(std::memcmp(&before, &stub.active(), sizeof before), 0);
     ASSERT_EQ(stub.modifiedCount, modifiedCount);
     Fw::ParamBuffer val;
     ASSERT_EQ(this->get(ID_ABSENT, val), Fw::ParamValid::INVALID);
@@ -440,17 +447,17 @@ void TblPrmDbTester::testSetValueTooLarge() {
     this->set(ID_A, 0x11, SLOT_VALUE_SIZE);
     ASSERT_EVENTS_SIZE(0);
     CfeTblStub::State& stub = CfeTblStub::state();
-    const TblPrmDbTable before = stub.active;
+    const TblPrmDbTable before = stub.active();
     this->set(ID_A, 0x22, SLOT_VALUE_SIZE + 1);
     ASSERT_EVENTS_SIZE(1);
     ASSERT_EVENTS_ValueTooLarge_SIZE(1);
     ASSERT_EVENTS_ValueTooLarge(0, ID_A, SLOT_VALUE_SIZE + 1);
-    ASSERT_EQ(std::memcmp(&before, &stub.active, sizeof before), 0);
+    ASSERT_EQ(std::memcmp(&before, &stub.active(), sizeof before), 0);
     this->expectValue(ID_A, 0x11, SLOT_VALUE_SIZE);
     this->set(ID_B, 0x22, FW_PARAM_BUFFER_MAX_SIZE);
     ASSERT_EVENTS_ValueTooLarge_SIZE(2);
     ASSERT_EVENTS_ValueTooLarge(1, ID_B, FW_PARAM_BUFFER_MAX_SIZE);
-    ASSERT_EQ(stub.active.numUsed, 1U);
+    ASSERT_EQ(stub.active().numUsed, 1U);
 }
 
 void TblPrmDbTester::testSetNotLoaded() {
@@ -652,8 +659,8 @@ void TblPrmDbTester::testEmptyTableFallback() {
     this->expectState(TblPrmDb_TableState::EMPTY);
     // The loaded image is the empty table of this build
     const TblPrmDbTable expected = CfeTblStub::emptyImage();
-    ASSERT_EQ(std::memcmp(&expected, &stub.active, sizeof expected), 0);
-    ASSERT_EQ(TblPrmDb::validateTable(&stub.active), CFE_SUCCESS);
+    ASSERT_EQ(std::memcmp(&expected, &stub.active(), sizeof expected), 0);
+    ASSERT_EQ(TblPrmDb::validateTable(&stub.active()), CFE_SUCCESS);
     // It accepts sets
     this->set(ID_A, 0x11, 4);
     this->expectValue(ID_A, 0x11, 4);
@@ -908,6 +915,8 @@ void TblPrmDbTester::testActivationFailureKeepsTable() {
     ASSERT_EVENTS_TableUpdated_SIZE(0);
     ASSERT_TLM_TableState_SIZE(0);
     ASSERT_EQ(stub.addressHeld, 1U);
+    // The served address is the active buffer, not the one a load or update left
+    ASSERT_EQ(this->component.m_table, &stub.active());
     this->expectValue(ID_A, 0x11, 4);
     // The activation succeeds on a later tick
     stub.updateStatus = CFE_SUCCESS;
@@ -937,7 +946,7 @@ void TblPrmDbTester::testTickAddressLost() {
     ASSERT_EVENTS_TableNotLoaded_SIZE(1);
     ASSERT_EVENTS_TableNotLoaded(0, ID_B);
     ASSERT_EQ(stub.modifiedCount, modifiedCount);
-    ASSERT_EQ(stub.active.numUsed, 1U);
+    ASSERT_EQ(stub.active().numUsed, 1U);
     // The next tick obtains the address: the activated table is served
     stub.getAddressStatus = CFE_SUCCESS;
     this->tick();
@@ -983,7 +992,7 @@ void TblPrmDbTester::testGetCorruptCounts() {
     CfeTblStub::State& stub = CfeTblStub::state();
     Fw::ParamBuffer val;
     // A slot size above the slot value size: the slot is absent data
-    stub.active.slots[0].size = SLOT_VALUE_SIZE + 1;
+    stub.active().slots[0].size = SLOT_VALUE_SIZE + 1;
     ASSERT_EQ(this->get(ID_A, val), Fw::ParamValid::INVALID);
     ASSERT_EQ(val.getSize(), 1U);
     ASSERT_EQ(val.getBuffAddr()[0], MARKER);
@@ -992,12 +1001,12 @@ void TblPrmDbTester::testGetCorruptCounts() {
     this->set(ID_A, 0x12, 4);
     this->expectValue(ID_A, 0x12, 4);
     // A used count above the capacity: gets and sets stop at the capacity
-    stub.active.numUsed = 0xFFFFFFFF;
+    stub.active().numUsed = 0xFFFFFFFF;
     this->expectValue(ID_B, 0x22, 4);
     ASSERT_EQ(this->get(ID_ABSENT, val), Fw::ParamValid::INVALID);
     this->set(ID_ABSENT, 0x33, 4);
     ASSERT_EVENTS_TableFull_SIZE(1);
-    ASSERT_EQ(stub.active.numUsed, 0xFFFFFFFFU);
+    ASSERT_EQ(stub.active().numUsed, 0xFFFFFFFFU);
     this->set(ID_B, 0x23, 4);
     this->expectValue(ID_B, 0x23, 4);
 }
@@ -1016,6 +1025,8 @@ void TblPrmDbTester::testUpdateInfoStatuses() {
         ASSERT_EVENTS_SIZE(0);
         ASSERT_TLM_SIZE(0);
         ASSERT_EQ(stub.addressHeld, 1U);
+        // The served address is the active buffer, not the one a load or update left
+        ASSERT_EQ(this->component.m_table, &stub.active());
         this->expectValue(ID_A, 0x11, 4);
     }
     // CFE_TBL_INFO_UPDATED from the address call is not an error either

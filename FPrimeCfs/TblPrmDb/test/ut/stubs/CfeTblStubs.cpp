@@ -38,21 +38,25 @@ void checkHandle(CFE_TBL_Handle_t handle) {
     }
 }
 
-//! Load an image into the active buffer as CFE_TBL_Load does: validate, copy,
+//! Load an image as CFE_TBL_Load does for a double-buffered table: copy it
+//! into the inactive buffer, validate it, make that buffer the active one and
 //! write the CDS copy
 CFE_Status_t loadImage(const FPrimeCfs::TblPrmDbTable& image) {
     State& s = state();
-    if (s.addressHeld > 0) {
-        return CFE_TBL_INFO_TABLE_LOCKED;
+    const U32 inactive = 1 - s.activeIndex;
+    if ((s.addressHeld > 0) && (s.lockedIndex == inactive)) {
+        return CFE_TBL_ERR_NO_BUFFER_AVAIL;
     }
     FPrimeCfs::TblPrmDbTable copy = image;
     if ((s.validationFunction != nullptr) && (s.validationFunction(&copy) != CFE_SUCCESS)) {
         return CFE_STATUS_VALIDATION_FAILURE;
     }
-    s.active = image;
-    s.cds = image;
+    s.buffers[inactive] = copy;
+    s.activeIndex = inactive;
+    s.cds = copy;
     s.loaded = true;
     s.sizeRecorded = true;
+    s.updated = true;
     return CFE_SUCCESS;
 }
 
@@ -77,7 +81,7 @@ extern "C" CFE_Status_t CFE_TBL_Register(CFE_TBL_Handle_t* TblHandlePtr,
     *TblHandlePtr = CfeTblStub::HANDLE;
     if (s.registerStatus == CFE_TBL_INFO_RECOVERED_TBL) {
         // The test put the recovered contents in the CDS copy
-        s.active = s.cds;
+        s.active() = s.cds;
         s.loaded = true;
         // As cFE 7.0.1: the recovery records no content size
         s.sizeRecorded = false;
@@ -97,18 +101,13 @@ extern "C" CFE_Status_t CFE_TBL_Load(CFE_TBL_Handle_t TblHandle, CFE_TBL_SrcEnum
         const CFE_Status_t status = CfeTblStub::loadImage(s.file);
         return (status == CFE_SUCCESS) ? s.loadFileStatus : status;
     }
-    if (SrcDataPtr == &s.active) {
-        // A double-buffered table loads its held active contents into its other buffer
+    if (SrcDataPtr == &s.active()) {
+        // The held active contents are loaded into the other buffer
         s.reloadCount++;
         if (s.reloadStatus != CFE_SUCCESS) {
             return s.reloadStatus;
         }
-        if ((s.validationFunction != nullptr) && (s.validationFunction(&s.active) != CFE_SUCCESS)) {
-            return CFE_STATUS_VALIDATION_FAILURE;
-        }
-        s.cds = s.active;
-        s.sizeRecorded = true;
-        return CFE_SUCCESS;
+        return CfeTblStub::loadImage(s.active());
     }
     s.loadAddressCount++;
     if (s.loadAddressStatus != CFE_SUCCESS) {
@@ -128,9 +127,16 @@ extern "C" CFE_Status_t CFE_TBL_GetAddress(void** TblPtr, CFE_TBL_Handle_t TblHa
     if (!s.loaded) {
         return CFE_TBL_ERR_NEVER_LOADED;
     }
-    *TblPtr = &s.active;
+    *TblPtr = &s.active();
+    s.lockedIndex = s.activeIndex;
     s.addressHeld++;
-    return s.getAddressStatus;
+    if (s.getAddressStatus != CFE_SUCCESS) {
+        return s.getAddressStatus;
+    }
+    // As cFE: the first address obtained after a load or update reports it
+    const bool updated = s.updated;
+    s.updated = false;
+    return updated ? CFE_TBL_INFO_UPDATED : CFE_SUCCESS;
 }
 
 extern "C" CFE_Status_t CFE_TBL_ReleaseAddress(CFE_TBL_Handle_t TblHandle) {
@@ -140,7 +146,10 @@ extern "C" CFE_Status_t CFE_TBL_ReleaseAddress(CFE_TBL_Handle_t TblHandle) {
     if (s.addressHeld > 0) {
         s.addressHeld--;
     }
-    return s.releaseStatus;
+    if (s.releaseStatus != CFE_SUCCESS) {
+        return s.releaseStatus;
+    }
+    return s.updated ? CFE_TBL_INFO_UPDATED : CFE_SUCCESS;
 }
 
 extern "C" CFE_Status_t CFE_TBL_Modified(CFE_TBL_Handle_t TblHandle) {
@@ -150,7 +159,7 @@ extern "C" CFE_Status_t CFE_TBL_Modified(CFE_TBL_Handle_t TblHandle) {
     if (s.modifiedStatus != CFE_SUCCESS) {
         return s.modifiedStatus;
     }
-    s.cds = s.active;
+    s.cds = s.active();
     return CFE_SUCCESS;
 }
 
@@ -198,12 +207,13 @@ extern "C" CFE_Status_t CFE_TBL_Update(CFE_TBL_Handle_t TblHandle) {
     if (!s.updatePending) {
         return CFE_TBL_INFO_NO_UPDATE_PENDING;
     }
-    if (s.addressHeld > 0) {
-        return CFE_TBL_INFO_TABLE_LOCKED;
-    }
+    // As cFE for a double-buffered table: the other buffer becomes active even
+    // while an address is held
     s.updatePending = false;
-    s.active = s.staged;
+    s.activeIndex = 1 - s.activeIndex;
+    s.active() = s.staged;
     s.cds = s.staged;
     s.loaded = true;
+    s.updated = true;
     return CFE_SUCCESS;
 }

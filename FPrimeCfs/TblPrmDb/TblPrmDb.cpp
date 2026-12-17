@@ -18,7 +18,7 @@ using TblPrmDbLayout::SLOT_VALUE_SIZE;
 
 static_assert(sizeof(TblPrmDbTable) <= CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE,
               "The parameter table exceeds CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE: lower "
-              "TBL_PRM_DB_SLOT_CAPACITY or "
+              "TBL_PRM_DB_SLOT_CAPACITY || "
               "TBL_PRM_DB_SLOT_VALUE_SIZE");
 static_assert(sizeof(CFE_Status_t) == sizeof(I32), "CFE_Status_t must be reportable as I32");
 
@@ -35,7 +35,7 @@ TblPrmDb::TblPrmDb(const char* const compName) : TblPrmDbComponentBase(compName)
 TblPrmDb::~TblPrmDb() {}
 
 void TblPrmDb::setup() {
-    FW_ASSERT(not this->m_registered);
+    FW_ASSERT(!this->m_registered);
     // The table name and file are FPP string constants, which are not constant
     // expressions
     FW_ASSERT(Fw::StringUtils::string_length(TBL_PRM_DB_TABLE_NAME, CFE_MISSION_TBL_MAX_NAME_LENGTH) <
@@ -55,41 +55,14 @@ void TblPrmDb::setup() {
         this->log_WARNING_HI_TableNotCritical();
     }
 
-    // First pass: recovered contents when there are some, otherwise the loads.
-    // Second pass: the loads, when the recovered contents were not usable.
-    bool recovered = (registerStatus == CFE_TBL_INFO_RECOVERED_TBL);
-    for (U32 pass = 0; pass < SETUP_PASSES; pass++) {
-        if (not recovered) {
-            this->loadTable();
-            if (not this->m_contentsValid) {
-                break;
+    const bool recovered = (registerStatus == CFE_TBL_INFO_RECOVERED_TBL);
+    if (!(recovered && this->serveRecovered())) {
+        this->loadTable();
+        if (this->m_contentsValid) {
+            const CFE_Status_t addressStatus = this->obtainAddress();
+            if (addressStatus < CFE_SUCCESS) {
+                this->reportError(TblPrmDb_TableCall::SETUP_GET_ADDRESS, addressStatus);
             }
-        }
-        const CFE_Status_t addressStatus = this->obtainAddress();
-        if (addressStatus < CFE_SUCCESS) {
-            this->reportError(TblPrmDb_TableCall::SETUP_GET_ADDRESS, addressStatus);
-        }
-        if (not recovered) {
-            break;
-        }
-        // Recovered contents are served only when they can be read and pass the
-        // rules
-        recovered = false;
-        if (this->m_table == nullptr) {
-            continue;
-        }
-        TblPrmDb_TableRule rule = TblPrmDb_TableRule::V0_LAYOUT;
-        if (not TblPrmDb::findViolation(*this->m_table, rule)) {
-            this->m_contentsValid = true;
-            this->m_source = TblPrmDb_TableState::RECOVERED;
-            this->reloadRecovered();
-            break;
-        }
-        this->log_WARNING_HI_RecoveredTableInvalid(rule);
-        this->m_table = nullptr;
-        const CFE_Status_t releaseStatus = CFE_TBL_ReleaseAddress(this->m_handle);
-        if (releaseStatus < CFE_SUCCESS) {
-            this->reportError(TblPrmDb_TableCall::SETUP_RELEASE_ADDRESS, releaseStatus);
         }
     }
 
@@ -114,17 +87,43 @@ void TblPrmDb::setup() {
     this->updateState();
 }
 
+bool TblPrmDb::serveRecovered() {
+    const CFE_Status_t addressStatus = this->obtainAddress();
+    if (addressStatus < CFE_SUCCESS) {
+        this->reportError(TblPrmDb_TableCall::SETUP_GET_ADDRESS, addressStatus);
+    }
+    if (this->m_table == nullptr) {
+        return false;
+    }
+    TblPrmDb_TableRule rule = TblPrmDb_TableRule::V0_LAYOUT;
+    if (!TblPrmDb::findViolation(*this->m_table, rule)) {
+        this->m_contentsValid = true;
+        this->m_source = TblPrmDb_TableState::RECOVERED;
+        this->reloadRecovered();
+        return true;
+    }
+    this->log_WARNING_HI_RecoveredTableInvalid(rule);
+    this->m_table = nullptr;
+    const CFE_Status_t releaseStatus = CFE_TBL_ReleaseAddress(this->m_handle);
+    if (releaseStatus < CFE_SUCCESS) {
+        this->reportError(TblPrmDb_TableCall::SETUP_RELEASE_ADDRESS, releaseStatus);
+    }
+    return false;
+}
+
 int32 TblPrmDb::validateTable(void* tablePtr) {
     if (tablePtr == nullptr) {
         return -1;
     }
     const TblPrmDbTable& table = *static_cast<const TblPrmDbTable*>(tablePtr);
     TblPrmDb_TableRule rule = TblPrmDb_TableRule::V0_LAYOUT;
-    if (not TblPrmDb::findViolation(table, rule)) {
+    if (!TblPrmDb::findViolation(table, rule)) {
         return CFE_SUCCESS;
     }
     // V0 to V3 are reported as -1 to -4
-    return -1 - static_cast<int32>(rule.e);
+    static const int32 RULE_STATUS[] = {-1, -2, -3, -4};
+    FW_ASSERT(rule.e <= TblPrmDb_TableRule::V3_DUPLICATE_ID, static_cast<FwAssertArgType>(rule.e));
+    return RULE_STATUS[rule.e];
 }
 
 // ----------------------------------------------------------------------
@@ -156,9 +155,10 @@ void TblPrmDb::pingIn_handler(FwIndexType portNum, U32 key) {
 }
 
 void TblPrmDb::run_handler(FwIndexType portNum, U32 context) {
-    if (not this->m_registered) {
+    if (!this->m_registered) {
         return;
     }
+    FW_ASSERT(portNum == 0, static_cast<FwAssertArgType>(portNum));
     bool called[TICK_CALL_COUNT] = {};
     CFE_Status_t statuses[TICK_CALL_COUNT] = {};
     bool updated = false;
@@ -172,7 +172,8 @@ void TblPrmDb::run_handler(FwIndexType portNum, U32 context) {
         statuses[TICK_VALIDATE] = CFE_TBL_Validate(this->m_handle);
         called[TICK_VALIDATE] = true;
     } else if (statuses[TICK_GET_STATUS] == CFE_TBL_INFO_UPDATE_PENDING) {
-        // Table Services replaces the table only while no address is held
+        // The held address locks the active buffer, which the update makes the
+        // inactive one: kept, it would block the next ground load
         this->lock();
         if (this->m_table != nullptr) {
             this->m_table = nullptr;
@@ -191,7 +192,7 @@ void TblPrmDb::run_handler(FwIndexType portNum, U32 context) {
             called[TICK_GET_ADDRESS] = true;
         }
         this->unLock();
-    } else if ((this->m_table == nullptr) and this->m_contentsValid) {
+    } else if ((this->m_table == nullptr) && this->m_contentsValid) {
         this->lock();
         statuses[TICK_GET_ADDRESS] = this->obtainAddress();
         called[TICK_GET_ADDRESS] = true;
@@ -237,7 +238,8 @@ void TblPrmDb::setPrm_handler(FwIndexType portNum, FwPrmIdType id, Fw::ParamBuff
         index = FW_MIN(this->m_table->numUsed, SLOT_CAPACITY);
         full = (index >= SLOT_CAPACITY);
     }
-    if (not full) {
+    if (!full) {
+        FW_ASSERT(index < SLOT_CAPACITY, static_cast<FwAssertArgType>(index));
         TblPrmDbSlot& slot = this->m_table->slots[index];
         slot.id = id;
         slot.size = static_cast<U32>(size);
@@ -268,7 +270,7 @@ void TblPrmDb::setPrm_handler(FwIndexType portNum, FwPrmIdType id, Fw::ParamBuff
 // ----------------------------------------------------------------------
 
 bool TblPrmDb::findViolation(const TblPrmDbTable& table, TblPrmDb_TableRule& rule) {
-    if ((table.slotCapacity != SLOT_CAPACITY) or (table.slotValueSize != SLOT_VALUE_SIZE) or
+    if ((table.slotCapacity != SLOT_CAPACITY) || (table.slotValueSize != SLOT_VALUE_SIZE) or
         (table.idSize != sizeof(FwPrmIdType))) {
         rule = TblPrmDb_TableRule::V0_LAYOUT;
         return true;
@@ -308,9 +310,10 @@ U32 TblPrmDb::findSlot(FwPrmIdType id) const {
 }
 
 void TblPrmDb::loadTable() {
+    FW_ASSERT(this->m_registered);
     const CFE_Status_t fileStatus = CFE_TBL_Load(this->m_handle, CFE_TBL_SRC_FILE, TBL_PRM_DB_TABLE_FILE);
     // A short or partial file leaves part of the table unwritten
-    const bool fileLoaded = (fileStatus >= CFE_SUCCESS) and (fileStatus != CFE_TBL_WARN_SHORT_FILE) and
+    const bool fileLoaded = (fileStatus >= CFE_SUCCESS) && (fileStatus != CFE_TBL_WARN_SHORT_FILE) &&
                             (fileStatus != CFE_TBL_WARN_PARTIAL_LOAD);
     if (fileLoaded) {
         this->m_contentsValid = true;
@@ -384,7 +387,6 @@ void TblPrmDb::updateState() {
     if (this->m_registered) {
         state = (this->m_table == nullptr) ? TblPrmDb_TableState(TblPrmDb_TableState::NOT_LOADED) : this->m_source;
     }
-    this->m_state = state;
     // The channel updates on change: an unchanged state is not sent again
     this->tlmWrite_TableState(state);
 }

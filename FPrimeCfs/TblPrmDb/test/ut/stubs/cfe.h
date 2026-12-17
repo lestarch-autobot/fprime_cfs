@@ -30,6 +30,7 @@ typedef int32 CFE_Status_t;
 #define CFE_TBL_INFO_UPDATE_PENDING ((CFE_Status_t)0x4c000004)
 #define CFE_TBL_ERR_NEVER_LOADED ((CFE_Status_t)0xcc000005)
 #define CFE_TBL_ERR_NO_ACCESS ((CFE_Status_t)0xcc000008)
+#define CFE_TBL_ERR_NO_BUFFER_AVAIL ((CFE_Status_t)0xcc00000F)
 #define CFE_TBL_ERR_REGISTRY_FULL ((CFE_Status_t)0xcc000006)
 #define CFE_TBL_INFO_UPDATED ((CFE_Status_t)0x4c00000E)
 #define CFE_TBL_ERR_ACCESS ((CFE_Status_t)0xcc00002c)

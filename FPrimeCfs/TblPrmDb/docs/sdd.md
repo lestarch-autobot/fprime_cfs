@@ -53,7 +53,7 @@ Table 1: table image validation rules
 
 Table 2: events
 
-| Event | Severity | Counting channel |
+| Event | Severity | Counter |
 |---|---|---|
 | `TableUpdated` | `ACTIVITY_HI` | `TableUpdatedCount` |
 | `TableFull` | `WARNING_HI` | `TableFullCount` |
@@ -72,6 +72,8 @@ Table 3: constants
 | `SLOT_CAPACITY` | Number of parameter slots in the table, set by the project. |
 | `SLOT_VALUE_SIZE` | Largest serialized parameter value, in bytes, a slot holds, set by the project. |
 
+No hardware I/O requirement applies: the component reaches storage only through cFE Table Services. No runtime performance requirement is levied: the time of each Table Services call is set by the cFE platform and the configured table size, and is documented in section 7.
+
 ### External References
 
 | Document | Identifier / Revision | Type | Governs |
@@ -86,15 +88,17 @@ The component is an active guarded store: `getPrm` runs in the caller's task und
 
 ### 3.1. Component Diagram
 
+```mermaid
+flowchart LR
+    consumers[Parameter consumers] -->|"getPrm : Fw.PrmGet (guarded)"| db[TblPrmDb]
+    consumers -->|"setPrm : Fw.PrmSet (async)"| db
+    rg[Rate group] -->|"run : Svc.Sched (async, drop)"| db
+    health[Health] -->|"pingIn : Svc.Ping (async, drop)"| db
+    db -->|"pingOut : Svc.Ping"| health
+    db <-->|"CFE_TBL_* calls"| tbl[cFE Table Services]
 ```
-                      +--------------------+
-  getPrm : Fw.PrmGet []                    |
-  setPrm : Fw.PrmSet []      TblPrmDb      [] pingOut : Svc.Ping
-     run : Svc.Sched []                    |
-  pingIn : Svc.Ping  []                    |
-                      +--------------------+
-  Special ports: logOut (event), logTextOut (text event), tlmOut (telemetry), timeCaller (time get)
-```
+
+Special ports: `logOut` (event), `logTextOut` (text event), `tlmOut` (telemetry), `timeCaller` (time get).
 
 ### 3.2. Ports
 
@@ -121,7 +125,6 @@ The component kind and the names, types and kinds of `getPrm`, `setPrm`, `pingIn
 | `m_source` | `TableState` | Source of the valid active table (`RECOVERED`, `FROM_FILE`, `EMPTY`, `FROM_GROUND`); set when `m_contentsValid` is set `true`. `setup` passes it to `TableLoaded` as the `TableSource` of the same name. |
 | `m_tickErrorStatus[5]` | `CFE_Status_t` | Last error reported for each tick call (`GET_STATUS`, `VALIDATE`, `RELEASE_ADDRESS`, `UPDATE`, `TICK_GET_ADDRESS`), cleared when that call next returns no error. |
 | `m_<Event>Count` (five) | `U32` | Count of each Table 2 event that has a channel; stops at 4294967295 and does not wrap. |
-| `m_state` | `TableState` | Value last written to the `TableState` channel. Evaluated once at the end of `setup` and of each tick: `NOT_REGISTERED`, `NOT_LOADED` when no address is held, otherwise `m_source`. The release inside an activation is not reported. |
 
 ```mermaid
 stateDiagram-v2
@@ -144,7 +147,7 @@ constant TBL_PRM_DB_SLOT_CAPACITY = 25
 constant TBL_PRM_DB_SLOT_VALUE_SIZE = FW_PARAM_BUFFER_MAX_SIZE
 ```
 
-`static_assert`s fail the build when `sizeof(TblPrmDbTable)` exceeds `CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE` (from `cfe_platform_cfg.h`, on the application include path), `SLOT_CAPACITY` is 0, `SLOT_VALUE_SIZE` is 0 or exceeds `FW_PARAM_BUFFER_MAX_SIZE`, the table name exceeds `CFE_MISSION_TBL_MAX_NAME_LENGTH - 1` characters, or the file path exceeds `OS_MAX_PATH_LEN - 1` characters.
+`static_assert`s fail the build when `sizeof(TblPrmDbTable)` exceeds `CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE` (from `cfe_platform_cfg.h`, on the application include path), `SLOT_CAPACITY` is 0, `SLOT_VALUE_SIZE` is 0 or exceeds `FW_PARAM_BUFFER_MAX_SIZE`, or `FwPrmIdType` is not 4 bytes. `setup` asserts at start-up when the table name exceeds `CFE_MISSION_TBL_MAX_NAME_LENGTH - 1` characters or the file path exceeds `OS_MAX_PATH_LEN - 1` characters; FPP string constants are not constant expressions.
 
 | Quantity at the defaults | Bytes |
 |---|---|
@@ -158,7 +161,7 @@ The table also takes that many bytes of the Critical Data Store. At the default 
 instance prmDb: FPrimeCfs.TblPrmDb base id 0x0D00
 ```
 
-The topology calls `prmDb.setup()` once, from a task of the cFS application, after the ports are connected, before the component's task is started, before any task that can call `getPrm` is started, and before `loadParameters()`, which completes before the component's task is started. `setup` registers the table as critical with the Table 1 validation function, loads valid recovered contents once more from the held address so that they can be dumped (section 7), loads `TABLE_FILE` unless valid contents were recovered, loads an empty table (the layout fields of this build, `numUsed` of 0, all slots zero) from memory when that load fails, and obtains the table address. As with `Svc::PrmDb` and a missing parameter file, a start with no `TABLE_FILE` serves no parameters and accepts sets; the failed file load is reported by `TableServiceError`. `setup` emits `TableLoaded` with `m_source` when `m_contentsValid` is `true` at its end, whether or not the address was obtained.
+The topology calls `prmDb.setup()` once, from a task of the cFS application, after the ports are connected, before the component's task is started, before any task that can call `getPrm` is started, and before `loadParameters()`, which completes before the component's task is started. `setup` registers the table as critical with the Table 1 validation function, loads valid recovered contents once more from the held address so that they can be dumped (section 7), loads `TABLE_FILE` unless valid contents were recovered (recovered contents whose address cannot be obtained are replaced like invalid ones, after a `TableServiceError`), loads an empty table (the layout fields of this build, `numUsed` of 0, all slots zero) from memory when that load fails, and obtains the table address. As with `Svc::PrmDb` and a missing parameter file, a start with no `TABLE_FILE` serves no parameters and accepts sets; the failed file load is reported by `TableServiceError`. `setup` emits `TableLoaded` with `m_source` when `m_contentsValid` is `true` at its end, whether or not the address was obtained.
 
 A table file shorter than the table would leave part of the table unwritten, so `setup` treats `CFE_TBL_WARN_SHORT_FILE` and `CFE_TBL_WARN_PARTIAL_LOAD` from the file load as a failed load. The three layout fields lead the table, so a table written by a build with another slot capacity, slot value size or parameter ID size fails rule V0.
 
@@ -181,14 +184,14 @@ Any call is admitted. It returns `INVALID` when no table is loaded or the ID is 
 
 #### 3.5.2. setPrm
 
-A call is admitted when a table is loaded, the value fits a slot, and the ID is stored or a slot is free; otherwise it emits the matching Table 2 event. It writes the slot in the active table and calls `CFE_TBL_Modified`, which recomputes the CRC of the whole table and rewrites its whole Critical Data Store copy in the component's task. When adding an ID it writes the slot before it increments `numUsed`, and it bounds `numUsed` and `size` read from the table as `getPrm` does. When `CFE_TBL_Modified` returns an error the value stays in the active table, is served, and is not in the Critical Data Store copy; the error is reported by `TableServiceError`.
+A call is admitted when a table is loaded, the value fits a slot, and the ID is stored or a slot is free; otherwise it emits the matching Table 2 event. It writes the slot in the active table and calls `CFE_TBL_Modified`, which recomputes the CRC of the whole table and rewrites its whole Critical Data Store copy in the component's task. When adding an ID it writes the slot before it increments `numUsed`, and it bounds `numUsed` and `size` read from the table as `getPrm` does. When `CFE_TBL_Modified` returns an error the value stays in the active table, is served, and is not in the Critical Data Store copy; the error is reported by `TableServiceError`. `CFE_TBL_Modified`, `CFE_TBL_Load` and `CFE_TBL_Update` do not return a failure to write the Critical Data Store copy: Table Services reports it in the cFE system log only.
 
 #### 3.5.3. run
 
 A call is admitted when the table is registered. It calls `CFE_TBL_GetStatus` and then:
 
 1. For `CFE_TBL_INFO_VALIDATION_PENDING` it calls `CFE_TBL_Validate`, which runs the validation function on the loaded image, with the address held and without the lock.
-2. For `CFE_TBL_INFO_UPDATE_PENDING` it takes the lock, sets `m_table` to `nullptr` and releases the address when one is held, calls `CFE_TBL_Update`, and when that returns `CFE_SUCCESS` sets `m_contentsValid` and `m_source` (`FROM_GROUND`). `CFE_TBL_INFO_NO_UPDATE_PENDING` and `CFE_TBL_INFO_TABLE_LOCKED` from that call leave the table unchanged and are not errors. It obtains the address again when `m_contentsValid` is `true`, then releases the lock.
+2. For `CFE_TBL_INFO_UPDATE_PENDING` it takes the lock, sets `m_table` to `nullptr` and releases the address when one is held (a held address would keep locking the buffer the update makes inactive, and the next ground load would fail), calls `CFE_TBL_Update`, and when that returns `CFE_SUCCESS` sets `m_contentsValid` and `m_source` (`FROM_GROUND`). `CFE_TBL_INFO_NO_UPDATE_PENDING` and `CFE_TBL_INFO_TABLE_LOCKED` from that call leave the table unchanged and are not errors. It obtains the address again when `m_contentsValid` is `true`, then releases the lock.
 3. Otherwise, when no address is held and `m_contentsValid` is `true`, it obtains the address under the lock.
 
 With nothing pending a tick does not release the address, so a get during a tick is served. `TableUpdated` and the tick-call errors are emitted after the lock is released. Each step runs regardless of an earlier step's error, and each error is reported per REQ-019. A table is loaded after the tick only when an address is held.
@@ -237,7 +240,7 @@ The component has no parameters.
 | `ValueTooLargeCount` | `U32` | on change | Count of `ValueTooLarge` events. |
 | `TableNotLoadedCount` | `U32` | on change | Count of `TableNotLoaded` events. |
 | `TableServiceErrorCount` | `U32` | on change | Count of `TableServiceError` events. |
-| `TableState` | `TableState` | on change | `NOT_REGISTERED`, `NOT_LOADED`, or the source of the served table: `RECOVERED`, `FROM_FILE`, `EMPTY`, `FROM_GROUND`; written at the end of `setup` and on each change. |
+| `TableState` | `TableState` | on change | `NOT_REGISTERED`, `NOT_LOADED`, or the source of the served table: `RECOVERED`, `FROM_FILE`, `EMPTY`, `FROM_GROUND`; evaluated at the end of `setup` and of each tick (`NOT_LOADED` when no address is held), so the release inside an activation is not reported. |
 
 ### 5.4. Events
 
@@ -283,8 +286,9 @@ sequenceDiagram
 | A component's `PRM_SAVE` writes the value the component holds. | Between an activation and the application restart, a `PRM_SAVE` replaces the uploaded value of that parameter with the old one, in the table and its Critical Data Store copy. |
 | An activation replaces the whole active table. | A `setPrm` made between the ground LOAD and ACTIVATE is lost at the activation. |
 | Table Services copies a TBL dump of this table in its own task when the DUMP command arrives, without the component lock; only a dump-only table, which takes no loads, waits for the owner's tick. | A dump taken while a set is being stored can hold a half-written slot, which no Table 1 rule detects. Dump while no parameter save is in progress. |
-| cFE 7.0.1 Table Services records no content size for a critical table it recovers from the Critical Data Store (`CFE_TBL_RestoreTableDataFromCDS`), and a TBL dump writes that many bytes: the dump of a recovered table fails with a write status of -40 and leaves a header-only file. | After a processor reset, `setup` loads the valid recovered contents once more with `CFE_TBL_Load` from the address it holds, which records the size. The table is registered double-buffered so that this load copies the held buffer into the table's other buffer; Table Services holds two buffers of the table size. When that load fails, `TableServiceError` reports call `RELOAD_RECOVERED`, the recovered contents are served, and they cannot be dumped until a table is activated from the ground. |
+| cFE 7.0.1 Table Services records no content size for a critical table it recovers from the Critical Data Store (`CFE_TBL_RestoreTableDataFromCDS`), and a TBL dump writes that many bytes: the dump of a recovered table fails with a write status of -40 and leaves a header-only file. | After a processor reset, `setup` loads the valid recovered contents once more with `CFE_TBL_Load` from the address it holds, which records the size. The table is registered double-buffered so that this load copies the held buffer into the table's other buffer; Table Services holds two buffers of the table size. When that load fails, `TableServiceError` reports call `RELOAD_RECOVERED`, the recovered contents are served, and they cannot be dumped until a table is activated from the ground. After every processor reset the Table Services registry therefore shows the table as last loaded from `Addr 0x...` at the reset time, with a file time of zero and the modified flag clear, and Table Services emits `Successfully loaded 'APP.PrmTbl' from 'Addr 0x...'`. |
 | cFE 7.0.1 Table Services leaves the reserved and offset fields of the table header uninitialized in a dump file (`CFE_TBL_WriteSnapshotToFile` clears only part of the combined header). | A dump file is rejected when loaded (`CFE_TBL_ERR_PARTIAL_LOAD` or `CFE_TBL_ERR_FILE_TOO_LARGE`), and the component then starts with the empty table. Before a dump is stored as `TABLE_FILE`, the ground sets those two 4-byte fields, which follow the 64-byte cFE file header, to zero. |
+| A loaded image that fails validation stays in the Table Services working buffer. | A later TBL LOAD is refused with `Load already in progress` until ground sends TBL ABORT LOAD for the table, or a processor reset clears it. |
 | `setPrm` reaches the Critical Data Store, not `TABLE_FILE`. | Set values survive a processor reset; they survive a power-on reset only after the table is dumped to the path `TABLE_FILE` and the dump header is corrected as the next row describes. |
 | Each stored set recomputes the table CRC and rewrites the whole Critical Data Store copy in the component's task. | The time to serve a set grows with the table size; queued sets, ticks and pings wait behind it, and `setPrm` callers do not. |
 | A tick runs a pending validation or activation in the component's task. | Validation time grows with the square of `SLOT_CAPACITY` and an activation switches to the loaded buffer and rewrites the whole Critical Data Store copy; queued sets and pings wait behind it. Size the rate group and the queue for the configured capacity. |
@@ -353,3 +357,5 @@ Unit tests link the component against stub implementations of the `CFE_TBL_*` ca
 | SetupBothLoadsFail | With both loads failing, state is `NOT_LOADED` with no `TableLoaded`; an activation then serves. | REQ-TblPrmDb-016, REQ-TblPrmDb-017, REQ-TblPrmDb-026, REQ-TblPrmDb-027 |
 | GetCorruptCounts | A used count or slot size above the limits, read from the table, is treated as absent data. | REQ-TblPrmDb-002, REQ-TblPrmDb-003 |
 | UpdateInfoStatuses | Information statuses of the update leave the table served and emit no event. | REQ-TblPrmDb-009, REQ-TblPrmDb-019 |
+
+Component Development Checklist: [checklist.md](checklist.md)

@@ -2,9 +2,11 @@
 // \title  CfeTblStubs.hpp
 // \brief  cFE Table Services stubs used by TblPrmDb unit tests
 //
-// The stubs model one registered single-buffer table: an active buffer, a
-// staged image awaiting validation or activation, a table file image and a
-// Critical Data Store copy. Every call can be forced to return a status.
+// The stubs model one registered double-buffered table: two buffers of which
+// one is active, a staged image awaiting validation or activation, a table
+// file image and a Critical Data Store copy. A load or an activation makes the
+// other buffer the active one, as cFE does. Every call can be forced to return
+// a status.
 // ======================================================================
 #ifndef FPRIME_CFS_TBLPRMDB_UT_CFE_TBL_STUBS_HPP
 #define FPRIME_CFS_TBLPRMDB_UT_CFE_TBL_STUBS_HPP
@@ -42,7 +44,8 @@ struct State {
     U32 getStatusCount;
     U32 validateCount;
     U32 updateCount;
-    bool sizeRecorded;   //!< A load recorded the content size: the table can be dumped
+    bool sizeRecorded;   //!< A load recorded the content size: the table can be
+                         //!< dumped
     U32 badHandleCount;  //!< Calls made with a handle other than HANDLE
 
     // Arguments of the registration
@@ -53,18 +56,24 @@ struct State {
     char loadedFile[128];
 
     // Modelled table
-    bool loaded;                        //!< The active buffer holds a table
-    U32 addressHeld;                    //!< Addresses obtained and not released
-    bool validationPending;             //!< Ground asked for validation of the staged image
-    bool updatePending;                 //!< Ground asked for activation of the staged image
-    CFE_Status_t lastValidationResult;  //!< Result of the validation function in
-                                        //!< CFE_TBL_Validate
-    FPrimeCfs::TblPrmDbTable active;    //!< Active buffer
-    FPrimeCfs::TblPrmDbTable staged;    //!< Image loaded by ground, awaiting activation
-    FPrimeCfs::TblPrmDbTable file;      //!< Contents of the table file
-    FPrimeCfs::TblPrmDbTable cds;       //!< Critical Data Store copy
-    bool updateWithAddressHeld;         //!< CFE_TBL_Update was called while an address
-                                        //!< was held
+    bool loaded;                          //!< The active buffer holds a table
+    U32 addressHeld;                      //!< Addresses obtained and not released
+    bool validationPending;               //!< Ground asked for validation of the staged image
+    bool updatePending;                   //!< Ground asked for activation of the staged image
+    CFE_Status_t lastValidationResult;    //!< Result of the validation function in
+                                          //!< CFE_TBL_Validate
+    FPrimeCfs::TblPrmDbTable buffers[2];  //!< The two table buffers
+    U32 activeIndex;                      //!< Index of the active buffer
+    U32 lockedIndex;                      //!< Index of the buffer the held address locks
+    bool updated;                         //!< A load or update not yet reported by an address call
+    FPrimeCfs::TblPrmDbTable staged;      //!< Image loaded by ground, awaiting activation
+    FPrimeCfs::TblPrmDbTable file;        //!< Contents of the table file
+    FPrimeCfs::TblPrmDbTable cds;         //!< Critical Data Store copy
+    bool updateWithAddressHeld;           //!< CFE_TBL_Update was called while an address
+                                          //!< was held
+
+    //! The active buffer
+    FPrimeCfs::TblPrmDbTable& active() { return this->buffers[this->activeIndex]; }
 };
 
 //! The stub state

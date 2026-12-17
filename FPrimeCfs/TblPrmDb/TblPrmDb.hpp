@@ -60,9 +60,6 @@ class TblPrmDb final : public TblPrmDbComponentBase {
     //! Table Services calls made on a schedule tick, in call order
     enum TickCall : U8 { TICK_GET_STATUS, TICK_VALIDATE, TICK_RELEASE, TICK_UPDATE, TICK_GET_ADDRESS, TICK_CALL_COUNT };
 
-    //! Passes of setup over the table sources: recovered contents, then the loads
-    static constexpr U32 SETUP_PASSES = 2;
-
     // ----------------------------------------------------------------------
     // Handler implementations for typed input ports
     // ----------------------------------------------------------------------
@@ -106,6 +103,10 @@ class TblPrmDb final : public TblPrmDbComponentBase {
 
     //! Load the table file, or the empty table when the file does not load
     void loadTable();
+
+    //! Obtain the recovered contents and serve them when they pass the rules
+    //! \return true when the recovered contents are served
+    bool serveRecovered();
 
     //! Load the recovered contents held in m_table as a new table image, so
     //! that Table Services can dump them
@@ -151,9 +152,6 @@ class TblPrmDb final : public TblPrmDbComponentBase {
 
     //! Source of the valid active table
     TblPrmDb_TableState m_source = TblPrmDb_TableState::NOT_LOADED;
-
-    //! Value last written to the TableState channel
-    TblPrmDb_TableState m_state = TblPrmDb_TableState::NOT_REGISTERED;
 
     //! Last error reported for each tick call; 0 when the call last returned no
     //! error

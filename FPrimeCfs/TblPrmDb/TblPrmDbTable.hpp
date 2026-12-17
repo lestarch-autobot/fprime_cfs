@@ -53,7 +53,7 @@ struct TblPrmDbTable {
     TblPrmDbSlot slots[TblPrmDbLayout::SLOT_CAPACITY];  //!< Parameter slots
 };
 
-static_assert(sizeof(FwPrmIdType) <= sizeof(U32), "FwPrmIdType must fit the slot alignment");
+static_assert(sizeof(FwPrmIdType) == sizeof(U32), "TblPrmDb supports only a 4-byte FwPrmIdType");
 static_assert(offsetof(TblPrmDbSlot, size) == sizeof(FwPrmIdType), "TblPrmDbSlot has padding after id");
 static_assert(offsetof(TblPrmDbSlot, value) == sizeof(FwPrmIdType) + sizeof(U32),
               "TblPrmDbSlot has padding after size");
