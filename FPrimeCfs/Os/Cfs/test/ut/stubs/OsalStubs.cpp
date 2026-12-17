@@ -40,8 +40,8 @@ struct OpenDir {
 };
 
 struct CondVar {
-    std::mutex lock;
-    std::condition_variable condition;
+    std::timed_mutex lock;
+    std::condition_variable_any condition;
 };
 
 struct CountSem {
@@ -66,7 +66,7 @@ struct Fake {
     std::map<std::string, Node> nodes;
     std::map<uint32, OpenFile> files;
     std::map<uint32, OpenDir> dirs;
-    std::map<uint32, std::shared_ptr<std::recursive_mutex>> mutexes;
+    std::map<uint32, std::shared_ptr<std::recursive_timed_mutex>> mutexes;
     std::map<uint32, std::shared_ptr<CondVar>> condvars;
     std::map<uint32, std::shared_ptr<CountSem>> countsems;
     std::vector<uint32> countsemOrder;
@@ -837,13 +837,13 @@ int32 OS_MutSemCreate(osal_id_t* sem_id, const char* sem_name, uint32 options) {
     uint32 id = 0;
     status = createObject(f, OsalStub::MUTEX_OBJECT, sem_name, id);
     if (status == OS_SUCCESS) {
-        f.mutexes[id] = std::make_shared<std::recursive_mutex>();
+        f.mutexes[id] = std::make_shared<std::recursive_timed_mutex>();
         *sem_id = id;
     }
     return status;
 }
 
-static std::shared_ptr<std::recursive_mutex> findMutex(osal_id_t id) {
+static std::shared_ptr<std::recursive_timed_mutex> findMutex(osal_id_t id) {
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const auto found = f.mutexes.find(id);
@@ -855,12 +855,11 @@ int32 OS_MutSemTake(osal_id_t sem_id) {
     if (intercept(Call::MUT_TAKE, status)) {
         return status;
     }
-    const std::shared_ptr<std::recursive_mutex> mutex = findMutex(sem_id);
+    const std::shared_ptr<std::recursive_timed_mutex> mutex = findMutex(sem_id);
     if (!mutex) {
         return OS_ERR_INVALID_ID;
     }
-    mutex->lock();
-    return OS_SUCCESS;
+    return mutex->try_lock_for(BLOCK_LIMIT) ? OS_SUCCESS : OS_SEM_FAILURE;
 }
 
 int32 OS_MutSemGive(osal_id_t sem_id) {
@@ -868,7 +867,7 @@ int32 OS_MutSemGive(osal_id_t sem_id) {
     if (intercept(Call::MUT_GIVE, status)) {
         return status;
     }
-    const std::shared_ptr<std::recursive_mutex> mutex = findMutex(sem_id);
+    const std::shared_ptr<std::recursive_timed_mutex> mutex = findMutex(sem_id);
     if (!mutex) {
         return OS_ERR_INVALID_ID;
     }
@@ -925,7 +924,9 @@ int32 OS_CondVarLock(osal_id_t var_id) {
     if (!var) {
         return OS_ERR_INVALID_ID;
     }
-    var->lock.lock();
+    if (!var->lock.try_lock_for(BLOCK_LIMIT)) {
+        return OS_ERROR;
+    }
     t_condVarLocksHeld++;
     return OS_SUCCESS;
 }
@@ -987,7 +988,7 @@ int32 OS_CondVarWait(osal_id_t var_id) {
     if (!var) {
         return OS_ERR_INVALID_ID;
     }
-    std::unique_lock<std::mutex> held(var->lock, std::adopt_lock);
+    std::unique_lock<std::timed_mutex> held(var->lock, std::adopt_lock);
     fake().waiters++;
     const bool notified = var->condition.wait_for(held, BLOCK_LIMIT) == std::cv_status::no_timeout;
     fake().waiters--;
@@ -1085,8 +1086,10 @@ int32 OS_CountSemTimedWait(osal_id_t sem_id, uint32 msecs) {
         return OS_ERR_INVALID_ID;
     }
     std::unique_lock<std::mutex> lock(sem->lock);
-    if (!sem->condition.wait_for(lock, std::chrono::milliseconds(msecs), [&sem] { return sem->count > 0; })) {
-        return OS_SEM_TIMEOUT;
+    const std::chrono::milliseconds requested(msecs);
+    const bool limited = requested > BLOCK_LIMIT;
+    if (!sem->condition.wait_for(lock, limited ? BLOCK_LIMIT : requested, [&sem] { return sem->count > 0; })) {
+        return limited ? OS_SEM_FAILURE : OS_SEM_TIMEOUT;
     }
     sem->count--;
     return OS_SUCCESS;

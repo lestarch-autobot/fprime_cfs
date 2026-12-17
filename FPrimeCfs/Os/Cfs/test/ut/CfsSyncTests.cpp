@@ -263,9 +263,12 @@ TEST_F(CfsConditionVariableTest, PendNotify) {
 // REQ-OSCFS-025: a notifier that runs in the gap between pend's release of the mutex and its wait
 // still wakes the pending task
 TEST_F(CfsConditionVariableTest, NoLostWakeupInGap) {
-    // the notifier calls notify after releasing the mutex, or while holding it
-    for (const bool notify_holding_mutex : {false, true}) {
+    // the notifier calls notify or notifyAll, after releasing the mutex or while holding it
+    for (unsigned int variant = 0; variant < 4; variant++) {
+        const bool notify_holding_mutex = (variant & 1u) != 0;
+        const bool notify_all = (variant & 2u) != 0;
         CfsConditionVariable variable;
+        const auto wake = [&]() { notify_all ? variable.notifyAll() : variable.notify(); };
         Os::Mutex mutex;
         PendObserver observer;
         observer.m_thread = std::this_thread::get_id();
@@ -277,11 +280,11 @@ TEST_F(CfsConditionVariableTest, NoLostWakeupInGap) {
                 mutex.lock();
                 ready = true;
                 if (notify_holding_mutex) {
-                    variable.notify();
+                    wake();
                     mutex.unLock();
                 } else {
                     mutex.unLock();
-                    variable.notify();
+                    wake();
                 }
                 notified = true;
             });
