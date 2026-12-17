@@ -157,6 +157,12 @@ the `fprime_cfs_reference` deployment (`test/int/test_fatal_handler.py`), where 
 | `test_fatal_stops_application` | A commanded FATAL on a child task makes ES delete the hosting application, with one FATAL trace line. | REQ-CfsFatalHandler-004, REQ-CfsFatalHandler-007 |
 | `test_cfs_survives_fatal` | After the FATAL the cFS process and the `raw_commander` application still run. | REQ-CfsFatalHandler-003 |
 
+Observed in the reference deployment (`FPrimeApp.fatalTrigger.TRIGGER_FATAL`, 4 runs): ES logged
+`Application FPRIME_APP called CFE_ES_ExitApp` 1.0 s after the FATAL trace and
+`Exit Application FPRIME_APP Completed.` within 2 s more; the FATAL event reached the ground; the cFS
+process kept its process ID and `RAW_COMMANDER` kept sending. ES also logged
+`CFE_ES_GetTaskInfo: Task ID Not Active` once per child task during the clean-up.
+
 Not shown by any test: a FATAL on the main task of the hosting application; the effect on ES of
 `CFE_ES_ExitApp` returning on a core task; the liveness of each cFS application other than
 `raw_commander` after the FATAL.
