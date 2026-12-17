@@ -551,4 +551,37 @@ TEST_F(CfsFileTest, CloseOncePerOpen) {
     EXPECT_EQ(readAll(), "0123456789");
 }
 
+// REQ-OSCFS-066: a handle whose OSAL file was closed outside Os::File does not disturb a later file in its slot
+TEST_F(CfsFileTest, StaleAfterExternalClose) {
+    OsalStub::addFile("/cf/a.txt", "0123456789");
+    OsalStub::addFile("/cf/b.txt", "abcdefghij");
+    ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OP_OK);
+    const U32 old_id = static_cast<CfsFileHandle*>(m_file.getHandle())->m_id;
+    ASSERT_EQ(OS_close(OS_ObjectIdFromInteger(old_id)), OS_SUCCESS);
+    // open files until one lands in the slot of the closed file
+    osal_index_t old_slot = 0;
+    ASSERT_EQ(OS_ObjectIdToArrayIndex(OS_OBJECT_TYPE_OS_STREAM, OS_ObjectIdFromInteger(old_id), &old_slot), OS_SUCCESS);
+    CfsFile other;
+    bool same_slot = false;
+    for (U32 i = 0; (i < OS_MAX_NUM_OPEN_FILES) && not same_slot; i++) {
+        ASSERT_EQ(other.open("/cf/b.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OP_OK);
+        osal_index_t slot = 0;
+        const U32 id = static_cast<CfsFileHandle*>(other.getHandle())->m_id;
+        ASSERT_EQ(OS_ObjectIdToArrayIndex(OS_OBJECT_TYPE_OS_STREAM, OS_ObjectIdFromInteger(id), &slot), OS_SUCCESS);
+        same_slot = (slot == old_slot);
+        if (not same_slot) {
+            other.close();
+        }
+    }
+    ASSERT_TRUE(same_slot);
+    expectStale(m_file);
+    m_file.close();
+    EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 1u);
+    FwSizeType size = 0;
+    EXPECT_EQ(other.size(size), Status::OP_OK);
+    EXPECT_EQ(size, 10u);
+    other.close();
+    EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 0u);
+}
+
 }  // namespace

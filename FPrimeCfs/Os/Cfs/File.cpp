@@ -97,7 +97,7 @@ CfsFile::Status CfsFile::open(const char* path, Mode mode, OverwriteType overwri
         return map_status(open_status);
     }
     this->m_handle.m_id = static_cast<U32>(OS_ObjectIdToInteger(id));
-    const bool has_slot = fileSlotUse(this->m_handle.m_id, this->m_handle.m_use);
+    const bool has_slot = openFileSlot(this->m_handle.m_id, this->m_handle.m_use);
     FW_ASSERT(has_slot, static_cast<FwAssertArgType>(this->m_handle.m_id));
     this->m_handle.m_open = true;
     if (mode == OPEN_APPEND) {
@@ -112,7 +112,7 @@ CfsFile::Status CfsFile::open(const char* path, Mode mode, OverwriteType overwri
 
 void CfsFile::close() {
     if (this->m_handle.m_open) {
-        // A copy of this handle may have closed the OSAL file already
+        // A copy of this handle, or OSAL itself, may have closed the file already
         if (retireFileSlot(this->m_handle.m_id, this->m_handle.m_use)) {
             (void)OS_close(OS_ObjectIdFromInteger(this->m_handle.m_id));
         }

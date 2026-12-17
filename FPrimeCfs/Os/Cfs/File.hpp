@@ -14,7 +14,7 @@ namespace File {
 //! \brief handle of an OSAL file
 struct CfsFileHandle : public FileHandle {
     U32 m_id = 0;         //!< OSAL object id of the open file, as an integer
-    U32 m_use = 0;        //!< use count of the OSAL table slot when the file was opened
+    U32 m_use = 0;        //!< use count of the OSAL table slot from the open
     bool m_open = false;  //!< true until this handle is closed
 };
 

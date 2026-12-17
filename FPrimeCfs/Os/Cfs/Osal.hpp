@@ -50,11 +50,18 @@ constexpr U32 createNameAttempts(U32 table_size) {
     return table_size + 1;
 }
 
+//! \brief advance and read the use count of the open-file table slot of a newly opened OSAL file
+//!
+//! OSAL issues the id of a closed file again. Opening and closing a file each advance the count of
+//! its slot and the handle records the count from its open, so a handle whose file was closed, by a
+//! copy or by OSAL itself, is told from a later file.
+//!
+//! \param id: OSAL file id as an integer
+//! \param use: (output) use count of the slot
+//! \return false when the id maps to no slot of the table
+bool openFileSlot(U32 id, U32& use);
+
 //! \brief read the use count of the open-file table slot an OSAL file id maps to
-//!
-//! OSAL issues the id of a closed file again. A file handle records the count of its slot when it
-//! is opened and closing advances the count, so a copy of a closed handle is told from a later file.
-//!
 //! \param id: OSAL file id as an integer
 //! \param use: (output) use count of the slot
 //! \return false when the id maps to no slot of the table

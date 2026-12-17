@@ -51,6 +51,12 @@ static std::atomic<U32>* findFileSlot(U32 id) {
     return &s_file_slot_use[index];
 }
 
+bool openFileSlot(U32 id, U32& use) {
+    std::atomic<U32>* const slot = findFileSlot(id);
+    use = (slot != nullptr) ? (slot->fetch_add(1) + 1) : 0;
+    return slot != nullptr;
+}
+
 bool fileSlotUse(U32 id, U32& use) {
     const std::atomic<U32>* const slot = findFileSlot(id);
     use = (slot != nullptr) ? slot->load() : 0;

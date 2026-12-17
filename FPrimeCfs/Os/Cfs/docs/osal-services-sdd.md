@@ -35,7 +35,7 @@ Idiosyncrasies (behavior that differs from other F Prime `Os` implementations):
 | Priority inheritance across `pend` and `notify` | The OSAL condition variable's own lock has no priority inheritance, unlike OSAL mutexes. A low-priority task preempted inside `notify` can delay a higher-priority task entering or leaving `pend`. | POSIX OSAL `OS_CondVarCreate` creates its lock with default attributes. |
 | OSAL ports without condition variables | `Os_Mutex_Cfs` needs an OSAL port that implements `OS_CondVar*`: at the section 3 OSAL revision the POSIX, QNX and VxWorks RTP ports. The RTEMS and VxWorks kernel ports return `OS_ERR_NOT_IMPLEMENTED`, so every `Os::ConditionVariable`, and with it every F Prime queue, asserts at construction (REQ-OSCFS-027). Mutex and condition variable are one implementation and cannot be chosen separately. | Read from the OSAL build lists; not built for those ports. |
 | `pend` and the OSAL condition variable's own lock | An OSAL condition variable waits on a lock private to it, not on the caller's mutex. `pend` bridges the two (section 4.4). A `pend` that returns `ERROR_OTHER` may return without holding the caller's mutex. | `OS_CondVarWait` takes no mutex argument. |
-| Copies of an open `Os::File` | Share one OSAL handle and one position; closing one copy, or letting it go out of scope, closes the OSAL file for all. Every other copy then returns `NOT_OPENED` without calling OSAL, also after OSAL issues the same id to a later file (REQ-OSCFS-066). The check and the OSAL call are separate steps: a copy closed by one task while another task is inside a call on a second copy is not protected. `Os::Directory` cannot be copied. | OSAL cannot duplicate a handle, and reuses ids. |
+| Copies of an open `Os::File` | Share one OSAL handle and one position; closing one copy, or letting it go out of scope, closes the OSAL file for all. Every other copy then returns `NOT_OPENED` without an OSAL file call, also after OSAL issues the same id to a later file (REQ-OSCFS-066). The check and the OSAL call are separate steps: a copy closed by one task while another task is inside a call on a second copy is not protected. `Os::Directory` cannot be copied. | OSAL cannot duplicate a handle, and reuses ids. |
 | `Os::File` read and write sizes | One call transfers at most `0x7FFFFFFE` bytes; larger sizes return `BAD_SIZE` (REQ-OSCFS-060). | OSAL returns the byte count in an `int32` and rejects sizes of `UINT32_MAX / 2` or more. |
 | Files of 2 GiB or more | `seek`, `position` and `size` are correct only below 2 GiB; beyond it they return a wrong value or an error. `seek` and `preallocate` arguments outside that range return `BAD_SIZE`. | `OS_lseek` returns the offset in an `int32`. |
 | `OPEN_APPEND` | The file is opened and positioned at its end once. A later `seek`, or another writer extending the file, means writes no longer go to the end. | OSAL has no append flag. |
@@ -118,7 +118,7 @@ header at the F Prime revision of section 3.
 | REQ-OSCFS-063 | `Os::Directory::read` shall truncate an entry name to the caller's buffer and terminate it. | Unit Test |
 | REQ-OSCFS-064 | `Os::RawTime::getTimeInterval` shall return `OP_OK` with the interval truncated to whole microseconds. | Unit Test |
 | REQ-OSCFS-065 | `Os::RawTime` deserialization of a nanosecond part of one second or more shall return `Fw::FW_DESERIALIZE_FORMAT_ERROR`, keeping the previous time. | Unit Test |
-| REQ-OSCFS-066 | After an `Os::File` is closed, every copy of it shall return `NOT_OPENED` from read, write, seek, preallocate, position and size without calling OSAL, including after OSAL issues the same id to another file, and closing such a copy shall not close that other file. | Unit Test |
+| REQ-OSCFS-066 | After an `Os::File` is closed, every copy of it shall return `NOT_OPENED` from read, write, seek, preallocate, position and size without an OSAL file call, including after OSAL issues the same id to another file, and closing such a copy shall not close that other file. The same shall hold for a handle whose OSAL file was closed outside `Os::File`, once another `Os::File` occupies its OSAL table slot. | Unit Test |
 
 Ids 018, 037, 054 and 058 were retired during requirements review and are not reused. Ids 060 and 061 were reused after the `Os::Memory` requirements that held them were removed before any implementation. REQ-OSCFS-039 (a file written to `/cf` appears in the cFS non-volatile directory) was retired: the reference topology has no component that writes a file, so it has no integration evidence; the path mapping is OSAL's own.
 
@@ -285,13 +285,16 @@ standalone unit-test build they compile against the stub headers in
   that makes no progress returns `NO_SPACE`.
 - `size` seeks to the end and restores the position.
 - A file handle holds the OSAL id and the use count of the OSAL open-file
-  table slot the id maps to (`OS_ObjectIdToArrayIndex`), read when the file is
-  opened. `close` advances the slot's count by compare-and-swap and calls
-  `OS_close` only when it did. Every other operation first compares the
+  table slot the id maps to (`OS_ObjectIdToArrayIndex`). `open` advances the
+  slot's count and records it; `close` advances it again by compare-and-swap
+  and calls `OS_close` only when it did. Every other operation first compares the
   handle's count with the slot's, so a copy of a closed handle is rejected
-  even when OSAL has issued its id again. The counts are one `U32` per
-  `OS_MAX_NUM_OPEN_FILES` slot, shared by all F Prime applications in the
-  process.
+  even when OSAL has issued its id again, and a handle whose OSAL file was
+  closed outside `Os::File` (for example by `OS_CloseAllFiles`) is rejected
+  once another `Os::File` is opened in its slot; until then OSAL rejects its
+  id. The counts are one `U32` per `OS_MAX_NUM_OPEN_FILES` slot in each loaded
+  image of this library; a handle is only compared with the counts of its own
+  image.
 - `rename` reports `EXDEV_ERROR` only after the OSAL rename fails with
   `OS_ERROR`, the probe finds the source (a missing source is `DOESNT_EXIST`,
   a failed probe the generic error), and `OS_FS_GetPhysDriveName` succeeds for
