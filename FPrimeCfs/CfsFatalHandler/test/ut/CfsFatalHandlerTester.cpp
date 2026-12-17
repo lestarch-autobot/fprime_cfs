@@ -32,6 +32,9 @@ CfsFatalHandlerTester ::~CfsFatalHandlerTester() {}
 // ----------------------------------------------------------------------
 
 CfsFatalHandlerTester::Outcome CfsFatalHandlerTester ::announceFatal(FwEventIdType id) {
+    // The stubs leave the handler by longjmp. This assumes that no object with
+    // a non-empty destructor is alive in the handler at an ES or OSAL call
+    // (Fw::String has an empty destructor).
     // volatile: read after longjmp returns control to setjmp
     volatile Outcome outcome = Outcome::RETURNED;
     const int escape = setjmp(CfeStub::state().escape);
@@ -196,6 +199,15 @@ void CfsFatalHandlerTester ::testReturnedExitHostingTask() {
     }
     EXPECT_EQ(countOf(Call::TASK_DELAY), 1U + HOLD_DELAYS);
     EXPECT_EQ(countOf(Call::EXIT_APP), 1U);
+
+    // A failed hold delay does not release the task
+    CfeStub::reset();
+    CfeStub::state().exitAppMode = CfeStub::ExitAppMode::RETURNS;
+    CfeStub::state().appType = CFE_ES_AppType_EXTERNAL;
+    CfeStub::state().holdDelaysToEscape = HOLD_DELAYS;
+    CfeStub::state().taskDelayStatus = OS_ERROR;
+    ASSERT_EQ(this->announceFatal(0x1234), Outcome::LEFT_IN_HOLD);
+    EXPECT_EQ(countOf(Call::TASK_DELAY), 1U + HOLD_DELAYS);
 }
 
 void CfsFatalHandlerTester ::testReturnedExitCoreTask() {

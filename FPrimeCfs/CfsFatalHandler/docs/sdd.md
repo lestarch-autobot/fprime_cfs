@@ -14,7 +14,7 @@ keep running.
 | REQ-CfsFatalHandler-001 | On each FATAL announcement, the component shall request ES exit with status `CFE_ES_RunStatus_APP_ERROR`. | Unit Test |
 | REQ-CfsFatalHandler-002 | The component shall write the FATAL ID to the ES system log before ES exit. | Unit Test |
 | REQ-CfsFatalHandler-003 | After a FATAL announcement, the cFS process and every other cFS application shall keep running. | Integration Test (process and `raw_commander`); Inspection (other applications: the component calls no API that acts on another application) |
-| REQ-CfsFatalHandler-004 | A FATAL from any task of the hosting application shall result in ES deleting that application. | Integration Test (child task); Inspection (main task: `CFE_ES_ExitApp` resolves the application from any of its tasks, `cfe_es_api.c` `CFE_ES_GetAppRecordByContext`) |
+| REQ-CfsFatalHandler-004 | A FATAL from any task of the hosting application shall result in ES deleting that application. | Integration Test (child task); Inspection (main task: `CFE_ES_ExitApp` resolves the application from any of its tasks, `CFE_ES_ExitApp` in `cfe_es_api.c` calls `CFE_ES_GetAppRecordByContext` of `cfe_es_resource.c`) |
 | REQ-CfsFatalHandler-005 | If ES exit returns, the component shall write the failure to the ES system log. | Unit Test |
 | REQ-CfsFatalHandler-006 | If ES exit returns on a hosting-application task, the component shall delay that task `CFS_FATAL_HANDLER_HOLD_DELAY_MS` repeatedly, never returning. | Unit Test |
 | REQ-CfsFatalHandler-007 | The `CfsCore` subtopology shall route FATAL announcements to `CfsFatalHandler`. | Integration Test |
@@ -52,7 +52,8 @@ The component has no member variables and no modes.
 
 ### Configuration and Setup
 
-Delay before the ES exit request, and delay of each hold-loop pass after a returned ES exit:
+Delay before the ES exit request, and delay of each hold-loop pass after a returned ES exit. Both
+are fixed design constants of the component model, not deployment configuration:
 
 ```fpp
 constant CFS_FATAL_HANDLER_EXIT_DELAY_MS = 1000
@@ -137,10 +138,10 @@ sequenceDiagram
 | FATAL ID trace | `Svc.FatalHandler` logs the ID with `Fw::Logger` | Written to the ES system log; separate from the FATAL event that `Svc.EventManager` queues, whose downlink within the exit delay is not assured |
 | Calling task | cFE ES guide: the main task leaves its `CFE_ES_RunLoop` loop, cleans up, then calls `CFE_ES_ExitApp` | Called directly on the announcing task, main or child, with no clean-up first |
 | Topology teardown | A normal shutdown runs `teardownTopology` on the main task before `CFE_ES_ExitApp` | The handler does not run it; the hosting application may start it on the main task when `CFE_ES_RunLoop` returns false, before ES deletes any task, and again from its task delete handler, after ES has deleted the child tasks and the main task |
-| Returned ES exit | `CFE_ES_ExitApp` does not return for a task of an external application | Defensive path that cFE `c5fb2b4d` cannot reach; shown by unit test against a stub only. If it returns on a task of the hosting application, that task is held and never released, with any guarded-port lock it holds and, if it is a rate-group task, that rate group |
-| FATAL on a task of another application | `Svc.FatalHandler` never returns to the announcing task | `CFE_ES_ExitApp` returns for a cFE core task, for example the ES background task running the hosting application's task delete handler; the handler then returns so that ES keeps running, and the hosting application is not stopped by that FATAL; the same holds for a task ES cannot resolve. This needs `FW_ASSERTIONS_ALWAYS_ABORT` off (the default); with it on, an assert on such a task ends the cFS process |
+| Returned ES exit | `CFE_ES_ExitApp` does not return for a task of an external application | Defensive path that cFE `c5fb2b4d` cannot reach; shown by unit test against a stub only. If it returns on a task of the hosting application, that task is held and never released, with any guarded-port lock it holds and, if it is a rate-group task, that rate group. The status of the hold delay is ignored, as in the hold loop of `CFE_ES_ExitApp`: if `OS_TaskDelay` fails, the hold is a busy loop at the priority of that task |
+| FATAL on a task of another application | `Svc.FatalHandler` never returns to the announcing task | `CFE_ES_ExitApp` returns for a cFE core task, for example the ES background task running the hosting application's task delete handler; the handler then returns so that ES keeps running, and the hosting application is not stopped by that FATAL; the same holds for a task ES cannot resolve. By inspection of cFE `c5fb2b4d`: that core task is delayed 1000 ms, ES writes "Cannot Exit CORE Application" and returns (`cfe_es_api.c`), and the run status it set has no effect, as the ES application scan acts on external applications only (`cfe_es_apps.c`). This needs `FW_ASSERTIONS_ALWAYS_ABORT` off (the default); with it on, an assert on such a task ends the cFS process |
 | `Os::Task` implementation | `Svc.FatalHandler` ends the process from any thread | Stops the application only when F Prime tasks are ES child tasks (`Os_Task_Cfs`); see Configuration and Setup |
-| Recovery | The process ends | The application stays deleted until ES is commanded to start it |
+| Recovery | The process ends | The application stays deleted. Restarting cFS brings it back; a restart through the ES start-application command is not tested |
 
 | Failure | Owner |
 |---|---|
@@ -150,7 +151,9 @@ sequenceDiagram
 
 ## 7. Tests
 
-Unit tests replace cFE and OSAL with stubs that record every call in order. Integration tests run in
+Unit tests replace cFE and OSAL with stubs that record every call in order. The stubs leave the
+handler by `longjmp`, which assumes that no object with a non-empty destructor is alive in the
+handler at an ES or OSAL call. Integration tests run in
 the `fprime_cfs_reference` deployment (`test/int/test_fatal_handler.py`), where the
 `FPrimeApp.FatalTrigger` command `TRIGGER_FATAL` raises a FATAL on the command dispatcher task.
 
@@ -162,11 +165,11 @@ the `fprime_cfs_reference` deployment (`test/int/test_fatal_handler.py`), where 
 | `SysLogWriteFails` | A failed system-log write does not prevent the delay or the exit request. | REQ-CfsFatalHandler-001, REQ-CfsFatalHandler-008 |
 | `ExitDelayFails` | A failed delay does not prevent the exit request. | REQ-CfsFatalHandler-001 |
 | `ReturnedExitLogged` | Every returned ES exit writes the exit-failure line once, before any hold delay or return. | REQ-CfsFatalHandler-005 |
-| `ReturnedExitHostingTask` | A returned exit on an external-application task repeats the 500 ms hold delay without returning. | REQ-CfsFatalHandler-006 |
+| `ReturnedExitHostingTask` | A returned exit on an external-application task repeats the 500 ms hold delay without returning, also when the delay fails. | REQ-CfsFatalHandler-006 |
 | `ReturnedExitCoreTask` | A returned exit on a task of a core application returns to the caller. | REQ-CfsFatalHandler-009 |
 | `ReturnedExitUnknownTask` | A returned exit on a task ES cannot resolve, or of an unknown type, returns to the caller. | REQ-CfsFatalHandler-009 |
-| `test_fatal_stops_application` | A commanded FATAL on a child task makes ES delete the hosting application, with one FATAL trace line. | REQ-CfsFatalHandler-004, REQ-CfsFatalHandler-007 |
-| `test_fatal_event_reaches_ground` | The FATAL event reaches the ground before ES deletes the application. | None: purpose of the exit delay, not assured by design |
+| `test_fatal_stops_application` | A commanded FATAL on a child task makes ES delete the hosting application, with one FATAL trace line. | REQ-CfsFatalHandler-004, REQ-CfsFatalHandler-007; supporting, against cFE, for REQ-CfsFatalHandler-001, -002 and -008 |
+| `test_fatal_event_reaches_ground` | The FATAL event reaches the ground before ES deletes the application. | None: purpose of the exit delay, not assured by design; reported as an expected failure, not an error, when the event is missing |
 | `test_cfs_survives_fatal` | After the FATAL the cFS process and the `raw_commander` application still run. | REQ-CfsFatalHandler-003 |
 
 Observed in the reference deployment (`FPrimeApp.fatalTrigger.TRIGGER_FATAL`, 4 runs): ES logged
@@ -176,7 +179,8 @@ process kept its process ID and `RAW_COMMANDER` kept sending. ES also logged
 `CFE_ES_GetTaskInfo: Task ID Not Active` once per child task during the clean-up.
 
 Not shown by any test: a FATAL on the main task of the hosting application; the effect on ES of
-`CFE_ES_ExitApp` returning on a core task; the liveness of each cFS application other than
+`CFE_ES_ExitApp` returning on a core task (inspection, section 6); a restart of the application through
+ES after a FATAL; the liveness of each cFS application other than
 `raw_commander` after the FATAL; the hold of REQ-CfsFatalHandler-006 against cFE (unit test with
 a stub only, as cFE `c5fb2b4d` does not return from `CFE_ES_ExitApp` on an external-application
 task).

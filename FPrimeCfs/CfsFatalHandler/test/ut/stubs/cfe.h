@@ -20,7 +20,6 @@ typedef int32_t int32;
 
 typedef int32 CFE_Status_t;
 typedef uint32 CFE_ES_AppId_t;
-#define CFE_ES_APPID_UNDEFINED ((CFE_ES_AppId_t)0)
 
 #define CFE_SUCCESS ((CFE_Status_t)0)
 #define CFE_ES_ERR_RESOURCEID_NOT_VALID ((CFE_Status_t)0xc4000001)

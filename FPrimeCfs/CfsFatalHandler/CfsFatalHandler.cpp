@@ -63,7 +63,7 @@ void CfsFatalHandler ::writeSysLog(const Fw::ConstStringBase& message) {
 
 bool CfsFatalHandler ::callerIsHostingApplicationTask() {
     bool isHostingApplicationTask = false;
-    CFE_ES_AppId_t appId = CFE_ES_APPID_UNDEFINED;
+    CFE_ES_AppId_t appId = {};
     if (CFE_ES_GetAppID(&appId) == CFE_SUCCESS) {
         CFE_ES_AppInfo_t appInfo = {};
         if (CFE_ES_GetAppInfo(&appInfo, appId) == CFE_SUCCESS) {
