@@ -292,7 +292,8 @@ standalone unit-test build they compile against the stub headers in
   even when OSAL has issued its id again, and a handle whose OSAL file was
   closed outside `Os::File` (for example by `OS_CloseAllFiles`) is rejected
   once another `Os::File` is opened in its slot; until then OSAL rejects its
-  id. The counts are one `U32` per `OS_MAX_NUM_OPEN_FILES` slot in each loaded
+  id, unless OSAL has issued that exact id again (about 65535 opens later) to
+  a file opened outside `Os::File`, which the handle would then act on. The counts are one `U32` per `OS_MAX_NUM_OPEN_FILES` slot in each loaded
   image of this library; a handle is only compared with the counts of its own
   image.
 - `rename` reports `EXDEV_ERROR` only after the OSAL rename fails with
