@@ -8,6 +8,7 @@
 
 #include "FPrimeCfs/CfsFatalHandler/CfsFatalHandlerComponentAc.hpp"
 #include "FPrimeCfs/CfsFatalHandler/FppConstantsAc.hpp"
+#include "Fw/Types/ConstStringBase.hpp"
 
 namespace FPrimeCfs {
 
@@ -42,10 +43,10 @@ class CfsFatalHandler final : public CfsFatalHandlerComponentBase {
     // Helper functions
     // ----------------------------------------------------------------------
 
-    //! Write one line holding one unsigned value to the cFE ES system log. The
-    //! single call site of the system-log API in this component.
-    static void writeSysLog(const char* format,  //!< printf format with exactly one 64-bit unsigned conversion
-                            U64 value            //!< The value to format
+    //! Write one line to the cFE ES system log. The single call site of the
+    //! system-log API in this component; same signature as
+    //! FPrimeCfs::CfsSysLog::write, which is to replace its body.
+    static void writeSysLog(const Fw::ConstStringBase& message  //!< The line, ending in a newline
     );
 
     //! Whether the calling task belongs to an external cFS application,

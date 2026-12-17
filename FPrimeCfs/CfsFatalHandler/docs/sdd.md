@@ -102,8 +102,9 @@ The status of `OS_TaskDelay` is ignored: a failed delay does not stop the exit r
 ### Shared helpers
 
 Both system-log writes go through one private helper, `writeSysLog`, which calls
-`CFE_ES_WriteToSysLog`. It is the single place to switch to the shared `fprime_cfs` system-log
-writer once that module exists. The handler and `writeSysLog` raise no assertion and emit no event.
+`CFE_ES_WriteToSysLog`. It has the signature of `FPrimeCfs::CfsSysLog::write(const Fw::ConstStringBase&)`,
+the shared `fprime_cfs` system-log writer; once both are merged, the body of `writeSysLog` becomes
+that one call. The handler and `writeSysLog` raise no assertion and emit no event.
 
 ## 4. Ground Interface
 

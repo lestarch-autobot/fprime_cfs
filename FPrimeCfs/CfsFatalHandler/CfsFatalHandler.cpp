@@ -5,6 +5,7 @@
 
 #include "FPrimeCfs/CfsFatalHandler/CfsFatalHandler.hpp"
 #include <cinttypes>
+#include "Fw/Types/String.hpp"
 
 // Some cFE versions (e.g. draco) use compound literals in inline functions,
 // which is a GCC extension when compiled as C++
@@ -32,16 +33,17 @@ CfsFatalHandler ::~CfsFatalHandler() {}
 void CfsFatalHandler ::FatalReceive_handler(FwIndexType portNum, FwEventIdType Id) {
     // No status below is acted on: the application is already being stopped
     // for a FATAL, and no assertion may be raised from the FATAL handler.
-    CfsFatalHandler::writeSysLog("CfsFatalHandler: FATAL 0x%" PRIx64 " handled; requesting ES exit\n",
-                                 static_cast<U64>(Id));
+    Fw::String message;
+    (void)message.format("CfsFatalHandler: FATAL 0x%" PRIx64 " handled; requesting ES exit\n", static_cast<U64>(Id));
+    CfsFatalHandler::writeSysLog(message);
     (void)OS_TaskDelay(CFS_FATAL_HANDLER_EXIT_DELAY_MS);
 
     // Does not return for a task of an external application: ES holds the
     // calling task until it deletes the application.
     CFE_ES_ExitApp(CFE_ES_RunStatus_APP_ERROR);
 
-    CfsFatalHandler::writeSysLog("CfsFatalHandler: FATAL 0x%" PRIx64 ": CFE_ES_ExitApp returned\n",
-                                 static_cast<U64>(Id));
+    (void)message.format("CfsFatalHandler: FATAL 0x%" PRIx64 ": CFE_ES_ExitApp returned\n", static_cast<U64>(Id));
+    CfsFatalHandler::writeSysLog(message);
     if (CfsFatalHandler::callerIsHostingApplicationTask()) {
         // Intentionally unbounded: this task must not run application code again
         while (true) {
@@ -54,9 +56,9 @@ void CfsFatalHandler ::FatalReceive_handler(FwIndexType portNum, FwEventIdType I
 // Helper functions
 // ----------------------------------------------------------------------
 
-void CfsFatalHandler ::writeSysLog(const char* format, U64 value) {
+void CfsFatalHandler ::writeSysLog(const Fw::ConstStringBase& message) {
     // A failed write has no other place to be reported, and must not stop the exit
-    (void)CFE_ES_WriteToSysLog(format, value);
+    (void)CFE_ES_WriteToSysLog("%s", message.toChar());
 }
 
 bool CfsFatalHandler ::callerIsHostingApplicationTask() {
