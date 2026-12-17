@@ -7,6 +7,7 @@
 
 #include "Fw/FPrimeBasicTypes.hpp"
 
+// A project override must keep this include: the module takes cFE from it
 extern "C" {
 #include "cfe.h"
 }

@@ -26,7 +26,6 @@ void reset() {
     s_state.appType = CFE_ES_AppType_EXTERNAL;
     s_state.indexStatus = OS_SUCCESS;
     s_state.delaysBeforeThreadExit = 1;
-    s_state.onWrite = nullptr;
     t_taskId = 1;
 }
 
@@ -54,7 +53,6 @@ extern "C" CFE_Status_t CFE_ES_WriteToSysLog(const char* SpecStringPtr, ...) {
     va_start(args, SpecStringPtr);
     (void)vsnprintf(text, sizeof text, SpecStringPtr, args);
     va_end(args);
-    void (*onWrite)() = nullptr;
     CFE_Status_t status = CFE_SUCCESS;
     {
         std::lock_guard<std::mutex> lock(CfeStub::s_mutex);
@@ -63,11 +61,7 @@ extern "C" CFE_Status_t CFE_ES_WriteToSysLog(const char* SpecStringPtr, ...) {
         entry.spec = SpecStringPtr;
         entry.text = text;
         CfeStub::s_state.entries.push_back(entry);
-        onWrite = CfeStub::s_state.onWrite;
         status = CfeStub::s_state.writeStatus;
-    }
-    if (onWrite != nullptr) {
-        onWrite();
     }
     return status;
 }

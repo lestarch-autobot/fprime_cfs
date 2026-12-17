@@ -104,8 +104,7 @@ std::vector<std::string> CfsSysLogTester::texts() {
 std::string CfsSysLogTester::pattern(FwSizeType length) {
     std::string message;
     for (FwSizeType index = 0; index < length; index++) {
-        // Period 94 differs from the entry size to the entry size, so a misplaced
-        // split shows
+        // Period 94 is not the entry size, so a misplaced split shows
         message.push_back(static_cast<char>('!' + (index % 94)));
     }
     return message;

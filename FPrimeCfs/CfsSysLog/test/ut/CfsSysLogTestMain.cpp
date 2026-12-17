@@ -209,7 +209,11 @@ TEST_F(CfsSysLogTester, FwAssertReachesHook) {
     const FwAssertArgType value = 5;
     FW_ASSERT(value == 6, value);
     ASSERT_EQ(texts().size(), 1U);
-    ASSERT_NE(texts()[0].find("Assert: "), std::string::npos);
+    // File and line are those of the FW_ASSERT above; the text ends with its argument
+    ASSERT_EQ(texts()[0].find("Assert: "), 0U);
+    const std::string argument = std::to_string(value);
+    ASSERT_GE(texts()[0].size(), argument.size());
+    ASSERT_EQ(texts()[0].substr(texts()[0].size() - argument.size()), argument);
     ASSERT_EQ(this->m_recorder.calls, std::vector<std::string>({"report", "do"}));
 }
 

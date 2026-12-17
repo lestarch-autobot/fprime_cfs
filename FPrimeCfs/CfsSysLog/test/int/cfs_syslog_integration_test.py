@@ -16,7 +16,7 @@ Run with:
     CFS_EXE_DIR=<cFS install>/exe/cpu1 pytest cfs_syslog_integration_test.py
 
 Environment:
-    CFS_EXE_DIR  directory holding the cFS executable; the tests are skipped without it
+    CFS_EXE_DIR  directory holding the cFS executable; without it the tests are skipped, or fail when CI is set
     CFS_EXE      executable name, default core-cpu1
     CFS_RAM_DIR  host directory of the cFS /ram volume, default /dev/shm/osal:RAM
     CFS_CMD_PORT CI_LAB UDP command port, default 1234
@@ -132,10 +132,12 @@ def assertion_run(tmp_path_factory):
         cfs.wait_for("CI_LAB listening on UDP port", STARTUP_TIMEOUT_S)
 
         # Which hook is registered, and which one it forwards to
+        start = len(cfs.text())
         cfs.gdb("info symbol (long)'Fw::AssertHook::s_assertHook'")
-        registered = cfs.wait_for(r"(\S+) in section \S+ of \S+", STEP_TIMEOUT_S).group(1)
+        registered = cfs.wait_for(r"(\S+) in section \S+ of \S+", STEP_TIMEOUT_S, start=start).group(1)
+        start = len(cfs.text())
         cfs.gdb("info symbol (long)'FPrimeCfs::CfsSysLogAssertHook::s_hook'.m_earlier")
-        earlier = cfs.wait_for(r"(\S*fatalAdapter\S*|No symbol matches \S+)", STEP_TIMEOUT_S).group(1)
+        earlier = cfs.wait_for(r"(\S*fatalAdapter\S*|No symbol matches \S+)", STEP_TIMEOUT_S, start=start).group(1)
 
         cfs.gdb(f"break {FATAL_HANDLER}")
         cfs.gdb(f"thread find {ASSERT_TASK}")

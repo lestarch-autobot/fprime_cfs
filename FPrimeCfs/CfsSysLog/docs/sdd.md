@@ -159,9 +159,9 @@ caller's stack, and cFE serializes the writes to the log.
 |---|---|---|
 | `m_earlier` | `nullptr` or a hook | Hook registered when `install()` ran; receives every report and action. `nullptr`: the hook stops the application itself |
 | `m_handling[OS_MAX_TASKS]` | `false`, `true` per OSAL task | `true` while that task's outermost assertion is inside `reportAssert`. Index from `OS_ObjectIdToArrayIndex(OS_OBJECT_TYPE_OS_TASK, OS_TaskGetId(), &index)` |
-
 | `m_registered` | `false`, `true` | `true` once `install()` has registered the hook, so a repeated `install()` does not register it again |
 | `s_hook` (static) | one object | The module's only hook, the one `install()` registers |
+
 
 Each task reads and writes only its own element, so the array needs no lock
 and two tasks asserting at once do not disturb each other. The module holds one
@@ -375,7 +375,7 @@ Unit tests, `test/ut/CfsSysLogTestMain.cpp`, against the stubs of 3.6:
 | `HookForwardsAfterWriting` | 014 |
 | `NoEarlierHookExitsAppAndHoldsNonCoreTask`, `UnknownTaskIsHeld` | 015, 020, 021 |
 | `NoEarlierHookReturnsOnCoreTask` | 015, 020, 022 |
-| `NestedAssertionIsForwardedNotWritten`, `OtherTasksAssertionIsWrittenWhileOneIsHandled` | 018 |
+| `NestedAssertionIsForwardedNotWritten`, `SiblingNestedAssertionsAreNotWritten`, `OtherTasksAssertionIsWrittenWhileOneIsHandled` | 018 |
 | `InstallRegistersOnceAndClearsState` | design 3.3 |
 
 REQ-CFSSYSLOG-012 and REQ-CFSSYSLOG-019 are verified by inspection of

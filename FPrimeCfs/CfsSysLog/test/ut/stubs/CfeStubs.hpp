@@ -35,7 +35,6 @@ struct State {
     std::vector<uint32> delays;         //!< OS_TaskDelay arguments, in order
     uint32 delaysBeforeThreadExit;      //!< OS_TaskDelay ends the calling thread at
                                         //!< this many calls
-    void (*onWrite)();                  //!< Called inside each CFE_ES_WriteToSysLog, or nullptr
 };
 
 //! Reset the recorded calls and return values

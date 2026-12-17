@@ -4,7 +4,6 @@
 // ======================================================================
 #include "FPrimeCfs/CfsSysLog/CfsSysLogAssertHook.hpp"
 
-
 namespace FPrimeCfs {
 
 CfsSysLogAssertHook CfsSysLogAssertHook::s_hook;
