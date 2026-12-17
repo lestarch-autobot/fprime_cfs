@@ -80,6 +80,16 @@ system log and asks ES for the application of the calling task (`CFE_ES_GetAppID
   `CFS_FATAL_HANDLER_HOLD_DELAY_MS` with `OS_TaskDelay` in a loop that never ends;
 - any other type, or a failed lookup: the handler returns.
 
+The two system-log lines are fixed text, with the FATAL event ID in lowercase hexadecimal without
+leading zeros:
+
+| Line | Text |
+|---|---|
+| FATAL trace | `CfsFatalHandler: FATAL 0x<ID> handled; requesting ES exit` |
+| Exit failure | `CfsFatalHandler: FATAL 0x<ID>: CFE_ES_ExitApp returned` |
+
+The status of `OS_TaskDelay` is ignored: a failed delay does not stop the exit request.
+
 ### Shared helpers
 
 Both system-log writes go through one private helper, `writeSysLog`, which calls
@@ -129,15 +139,24 @@ sequenceDiagram
 
 ## 7. Tests
 
+Unit tests replace cFE and OSAL with stubs that record every call in order. Integration tests run in
+the `fprime_cfs_reference` deployment (`test/int/test_fatal_handler.py`), where the
+`FPrimeApp.FatalTrigger` command `TRIGGER_FATAL` raises a FATAL on the command dispatcher task.
+
 | Test | Description | Requirements |
 |---|---|---|
-| `ExitRequested` | Each FATAL announcement requests ES exit with `CFE_ES_RunStatus_APP_ERROR`. | REQ-CfsFatalHandler-001 |
-| `TraceBeforeExit` | The FATAL ID is in the ES system log before the exit request. | REQ-CfsFatalHandler-002 |
-| `ExitDelay` | The calling task is delayed the exit delay before the exit request. | REQ-CfsFatalHandler-008 |
-| `SysLogWriteFails` | A failed system-log write does not prevent the exit request. | REQ-CfsFatalHandler-001, REQ-CfsFatalHandler-002 |
-| `ReturnedExitLogged` | A returned ES exit writes the failure to the ES system log. | REQ-CfsFatalHandler-005 |
-| `ReturnedExitHostingTask` | A returned exit on a hosting-application task repeats the hold delay without returning. | REQ-CfsFatalHandler-006 |
-| `ReturnedExitCoreTask` | A returned exit on a cFE core task returns to the caller. | REQ-CfsFatalHandler-009 |
-| `ReturnedExitUnknownTask` | A returned exit on a task ES cannot resolve returns to the caller. | REQ-CfsFatalHandler-009 |
-| `test_fatal_stops_application` | A commanded FATAL makes ES delete the hosting application. | REQ-CfsFatalHandler-004, REQ-CfsFatalHandler-007 |
-| `test_cfs_survives_fatal` | After the FATAL the cFS process and another application still run. | REQ-CfsFatalHandler-003 |
+| `ExitRequested` | Each FATAL announcement requests ES exit once with `CFE_ES_RunStatus_APP_ERROR`. | REQ-CfsFatalHandler-001 |
+| `TraceBeforeExit` | The FATAL trace line for the announced ID is written before the exit request. | REQ-CfsFatalHandler-002 |
+| `ExitDelay` | The calling task is delayed 1000 ms once, between the trace and the exit request. | REQ-CfsFatalHandler-008 |
+| `SysLogWriteFails` | A failed system-log write does not prevent the delay or the exit request. | REQ-CfsFatalHandler-001, REQ-CfsFatalHandler-008 |
+| `ExitDelayFails` | A failed delay does not prevent the exit request. | REQ-CfsFatalHandler-001 |
+| `ReturnedExitLogged` | Every returned ES exit writes the exit-failure line once, before any hold delay or return. | REQ-CfsFatalHandler-005 |
+| `ReturnedExitHostingTask` | A returned exit on an external-application task repeats the 500 ms hold delay without returning. | REQ-CfsFatalHandler-006 |
+| `ReturnedExitCoreTask` | A returned exit on a task of a core application returns to the caller. | REQ-CfsFatalHandler-009 |
+| `ReturnedExitUnknownTask` | A returned exit on a task ES cannot resolve, or of an unknown type, returns to the caller. | REQ-CfsFatalHandler-009 |
+| `test_fatal_stops_application` | A commanded FATAL on a child task makes ES delete the hosting application, with one FATAL trace line. | REQ-CfsFatalHandler-004, REQ-CfsFatalHandler-007 |
+| `test_cfs_survives_fatal` | After the FATAL the cFS process and the `raw_commander` application still run. | REQ-CfsFatalHandler-003 |
+
+Not shown by any test: a FATAL on the main task of the hosting application; the effect on ES of
+`CFE_ES_ExitApp` returning on a core task; the liveness of each cFS application other than
+`raw_commander` after the FATAL.

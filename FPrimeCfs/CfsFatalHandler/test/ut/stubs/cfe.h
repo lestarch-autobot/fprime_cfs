@@ -33,20 +33,22 @@ typedef uint32 CFE_ES_AppId_t;
 /* Values match CFE_ES_AppType_Enum_t */
 #define CFE_ES_AppType_CORE (1)
 #define CFE_ES_AppType_EXTERNAL (2)
+#define CFE_ES_AppType_LIBRARY (3)
 
 /* Subset of CFE_ES_AppInfo_t sufficient for CfsFatalHandler usage */
 typedef struct {
-  uint32 Type;
+    uint32 Type;
 } CFE_ES_AppInfo_t;
 
 /* Executive services API (implemented by CfeStubs.cpp) */
-CFE_Status_t CFE_ES_WriteToSysLog(const char *SpecStringPtr, ...);
+CFE_Status_t CFE_ES_WriteToSysLog(const char* SpecStringPtr, ...);
 void CFE_ES_ExitApp(uint32 ExitStatus);
-CFE_Status_t CFE_ES_GetAppID(CFE_ES_AppId_t *AppIdPtr);
-CFE_Status_t CFE_ES_GetAppInfo(CFE_ES_AppInfo_t *AppInfo, CFE_ES_AppId_t AppId);
+CFE_Status_t CFE_ES_GetAppID(CFE_ES_AppId_t* AppIdPtr);
+CFE_Status_t CFE_ES_GetAppInfo(CFE_ES_AppInfo_t* AppInfo, CFE_ES_AppId_t AppId);
 
 /* OSAL API (implemented by CfeStubs.cpp) */
 #define OS_SUCCESS (0)
+#define OS_ERROR (-1)
 int32 OS_TaskDelay(uint32 millisecond);
 
 #if defined(__cplusplus)
