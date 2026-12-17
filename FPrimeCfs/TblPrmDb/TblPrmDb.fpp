@@ -15,7 +15,8 @@ module FPrimeCfs {
             LOAD                @< CFE_TBL_Load of the table file at setup
             LOAD_EMPTY          @< CFE_TBL_Load of an empty table at setup
             SETUP_GET_ADDRESS   @< CFE_TBL_GetAddress at setup
-            SETUP_RELEASE_ADDRESS @< CFE_TBL_ReleaseAddress of invalid recovered contents at setup
+            SETUP_RELEASE_ADDRESS @< CFE_TBL_ReleaseAddress of recovered contents at setup
+            RELOAD_RECOVERED    @< CFE_TBL_Load of the recovered contents at setup
             MODIFIED            @< CFE_TBL_Modified after a stored set
             GET_STATUS          @< CFE_TBL_GetStatus on a schedule tick
             VALIDATE            @< CFE_TBL_Validate on a schedule tick

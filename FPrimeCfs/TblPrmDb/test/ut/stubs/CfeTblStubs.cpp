@@ -52,6 +52,7 @@ CFE_Status_t loadImage(const FPrimeCfs::TblPrmDbTable& image) {
     s.active = image;
     s.cds = image;
     s.loaded = true;
+    s.sizeRecorded = true;
     return CFE_SUCCESS;
 }
 
@@ -78,6 +79,8 @@ extern "C" CFE_Status_t CFE_TBL_Register(CFE_TBL_Handle_t* TblHandlePtr,
         // The test put the recovered contents in the CDS copy
         s.active = s.cds;
         s.loaded = true;
+        // As cFE 7.0.1: the recovery records no content size
+        s.sizeRecorded = false;
     }
     return s.registerStatus;
 }
@@ -93,6 +96,19 @@ extern "C" CFE_Status_t CFE_TBL_Load(CFE_TBL_Handle_t TblHandle, CFE_TBL_SrcEnum
         }
         const CFE_Status_t status = CfeTblStub::loadImage(s.file);
         return (status == CFE_SUCCESS) ? s.loadFileStatus : status;
+    }
+    if (SrcDataPtr == &s.active) {
+        // A double-buffered table loads its held active contents into its other buffer
+        s.reloadCount++;
+        if (s.reloadStatus != CFE_SUCCESS) {
+            return s.reloadStatus;
+        }
+        if ((s.validationFunction != nullptr) && (s.validationFunction(&s.active) != CFE_SUCCESS)) {
+            return CFE_STATUS_VALIDATION_FAILURE;
+        }
+        s.cds = s.active;
+        s.sizeRecorded = true;
+        return CFE_SUCCESS;
     }
     s.loadAddressCount++;
     if (s.loadAddressStatus != CFE_SUCCESS) {

@@ -42,9 +42,9 @@ void TblPrmDb::setup() {
               CFE_MISSION_TBL_MAX_NAME_LENGTH);
     FW_ASSERT(Fw::StringUtils::string_length(TBL_PRM_DB_TABLE_FILE, OS_MAX_PATH_LEN) < OS_MAX_PATH_LEN);
 
-    const CFE_Status_t registerStatus =
-        CFE_TBL_Register(&this->m_handle, TBL_PRM_DB_TABLE_NAME, sizeof(TblPrmDbTable),
-                         CFE_TBL_OPT_DBL_BUFFER | CFE_TBL_OPT_LOAD_DUMP | CFE_TBL_OPT_CRITICAL, &TblPrmDb::validateTable);
+    const CFE_Status_t registerStatus = CFE_TBL_Register(
+        &this->m_handle, TBL_PRM_DB_TABLE_NAME, sizeof(TblPrmDbTable),
+        CFE_TBL_OPT_DBL_BUFFER | CFE_TBL_OPT_LOAD_DUMP | CFE_TBL_OPT_CRITICAL, &TblPrmDb::validateTable);
     if (registerStatus < CFE_SUCCESS) {
         this->reportError(TblPrmDb_TableCall::REGISTER, registerStatus);
         this->updateState();
@@ -82,6 +82,7 @@ void TblPrmDb::setup() {
         if (not TblPrmDb::findViolation(*this->m_table, rule)) {
             this->m_contentsValid = true;
             this->m_source = TblPrmDb_TableState::RECOVERED;
+            this->reloadRecovered();
             break;
         }
         this->log_WARNING_HI_RecoveredTableInvalid(rule);
@@ -324,6 +325,29 @@ void TblPrmDb::loadTable() {
     }
     this->m_contentsValid = true;
     this->m_source = TblPrmDb_TableState::EMPTY;
+}
+
+void TblPrmDb::reloadRecovered() {
+    FW_ASSERT(this->m_table != nullptr);
+    // Table Services records no content size for a table it recovered, and
+    // dumps none of it. A load of the recovered contents records the size. The
+    // table is double-buffered: the load copies the held buffer into the
+    // other one, which becomes the active buffer.
+    const CFE_Status_t loadStatus = CFE_TBL_Load(this->m_handle, CFE_TBL_SRC_ADDRESS, this->m_table);
+    if (loadStatus < CFE_SUCCESS) {
+        // The recovered contents stay served from the buffer still held
+        this->reportError(TblPrmDb_TableCall::RELOAD_RECOVERED, loadStatus);
+        return;
+    }
+    this->m_table = nullptr;
+    const CFE_Status_t releaseStatus = CFE_TBL_ReleaseAddress(this->m_handle);
+    if (releaseStatus < CFE_SUCCESS) {
+        this->reportError(TblPrmDb_TableCall::SETUP_RELEASE_ADDRESS, releaseStatus);
+    }
+    const CFE_Status_t addressStatus = this->obtainAddress();
+    if (addressStatus < CFE_SUCCESS) {
+        this->reportError(TblPrmDb_TableCall::SETUP_GET_ADDRESS, addressStatus);
+    }
 }
 
 CFE_Status_t TblPrmDb::obtainAddress() {

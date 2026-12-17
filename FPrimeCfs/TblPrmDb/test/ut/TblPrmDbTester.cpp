@@ -226,6 +226,12 @@ void TblPrmDbTester::testSetupRecoveredValid() {
     this->component.setup();
     ASSERT_EQ(stub.loadFileCount, 0U);
     ASSERT_EQ(stub.loadAddressCount, 0U);
+    // The recovered contents are loaded once more so that they can be dumped
+    ASSERT_EQ(stub.reloadCount, 1U);
+    ASSERT_TRUE(stub.sizeRecorded);
+    ASSERT_EQ(stub.releaseCount, 1U);
+    ASSERT_EQ(stub.getAddressCount, 2U);
+    ASSERT_EQ(stub.addressHeld, 1U);
     ASSERT_EVENTS_SIZE(1);
     ASSERT_EVENTS_TableLoaded(0, TblPrmDb_TableSource::RECOVERED);
     ASSERT_TLM_SIZE(1);
@@ -546,6 +552,39 @@ void TblPrmDbTester::testSetupErrors() {
         ASSERT_EQ(tester.eventHistory_TableServiceError->at(0).call, TblPrmDb_TableCall::SETUP_RELEASE_ADDRESS);
         ASSERT_EQ(tester.eventHistory_TableServiceError->at(0).status, CFE_TBL_ERR_NO_ACCESS);
         tester.expectState(TblPrmDb_TableState::EMPTY);
+    }
+    // Recovered contents that cannot be loaded again are still served
+    {
+        TblPrmDbTester tester;
+        CfeTblStub::State& stub = CfeTblStub::state();
+        stub.registerStatus = CFE_TBL_INFO_RECOVERED_TBL;
+        stub.cds = CfeTblStub::emptyImage();
+        putSlot(stub.cds, 0, ID_A, 0x55, 3);
+        stub.reloadStatus = CFE_TBL_ERR_NO_ACCESS;
+        tester.component.setup();
+        ASSERT_EQ(tester.eventHistory_TableServiceError->size(), 1U);
+        ASSERT_EQ(tester.eventHistory_TableServiceError->at(0).call, TblPrmDb_TableCall::RELOAD_RECOVERED);
+        ASSERT_EQ(tester.eventHistory_TableServiceError->at(0).status, CFE_TBL_ERR_NO_ACCESS);
+        ASSERT_EQ(stub.releaseCount, 0U);
+        ASSERT_FALSE(stub.sizeRecorded);
+        ASSERT_EQ(tester.eventHistory_TableLoaded->at(0).source, TblPrmDb_TableSource::RECOVERED);
+        tester.expectState(TblPrmDb_TableState::RECOVERED);
+        tester.expectValue(ID_A, 0x55, 3);
+    }
+    // Release of recovered contents after their load
+    {
+        TblPrmDbTester tester;
+        CfeTblStub::State& stub = CfeTblStub::state();
+        stub.registerStatus = CFE_TBL_INFO_RECOVERED_TBL;
+        stub.cds = CfeTblStub::emptyImage();
+        putSlot(stub.cds, 0, ID_A, 0x55, 3);
+        stub.releaseStatus = CFE_TBL_ERR_NO_ACCESS;
+        tester.component.setup();
+        ASSERT_EQ(tester.eventHistory_TableServiceError->size(), 1U);
+        ASSERT_EQ(tester.eventHistory_TableServiceError->at(0).call, TblPrmDb_TableCall::SETUP_RELEASE_ADDRESS);
+        ASSERT_EQ(tester.eventHistory_TableServiceError->at(0).status, CFE_TBL_ERR_NO_ACCESS);
+        tester.expectState(TblPrmDb_TableState::RECOVERED);
+        tester.expectValue(ID_A, 0x55, 3);
     }
     // Recovered contents whose address cannot be obtained are not served
     {

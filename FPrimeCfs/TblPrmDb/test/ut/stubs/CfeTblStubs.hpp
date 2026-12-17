@@ -23,6 +23,7 @@ struct State {
     CFE_Status_t registerStatus;
     CFE_Status_t loadFileStatus;
     CFE_Status_t loadAddressStatus;
+    CFE_Status_t reloadStatus;  //!< Load of the active table's own contents
     CFE_Status_t getAddressStatus;
     CFE_Status_t releaseStatus;
     CFE_Status_t modifiedStatus;
@@ -34,12 +35,14 @@ struct State {
     U32 registerCount;
     U32 loadFileCount;
     U32 loadAddressCount;
+    U32 reloadCount;  //!< Loads of the active table's own contents
     U32 getAddressCount;
     U32 releaseCount;
     U32 modifiedCount;
     U32 getStatusCount;
     U32 validateCount;
     U32 updateCount;
+    bool sizeRecorded;   //!< A load recorded the content size: the table can be dumped
     U32 badHandleCount;  //!< Calls made with a handle other than HANDLE
 
     // Arguments of the registration

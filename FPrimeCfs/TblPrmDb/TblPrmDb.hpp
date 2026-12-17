@@ -107,6 +107,10 @@ class TblPrmDb final : public TblPrmDbComponentBase {
     //! Load the table file, or the empty table when the file does not load
     void loadTable();
 
+    //! Load the recovered contents held in m_table as a new table image, so
+    //! that Table Services can dump them
+    void reloadRecovered();
+
     //! Obtain the address of the active table
     //! \return the Table Services status
     CFE_Status_t obtainAddress();
