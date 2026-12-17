@@ -1,15 +1,13 @@
 module FPrimeCfs {
-
     @ Parameter store backed by a cFE Table Services table. A replacement for
     @ Svc.PrmDb at its parameter and ping ports: connect getPrm, setPrm, pingIn
     @ and pingOut as for Svc.PrmDb, and connect run to a rate group. Saving,
     @ loading, staging and the back-up copy are done with cFE Table Services
     @ ground commands, so the component has no commands.
     active component TblPrmDb {
-
-        # ----------------------------------------------------------------------
-        # Types
-        # ----------------------------------------------------------------------
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+#Types
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
 
         @ Table Services call that returned an error
         enum TableCall : U8 {
@@ -17,6 +15,7 @@ module FPrimeCfs {
             LOAD                @< CFE_TBL_Load of the table file at setup
             LOAD_EMPTY          @< CFE_TBL_Load of an empty table at setup
             SETUP_GET_ADDRESS   @< CFE_TBL_GetAddress at setup
+            SETUP_RELEASE_ADDRESS @< CFE_TBL_ReleaseAddress of invalid recovered contents at setup
             MODIFIED            @< CFE_TBL_Modified after a stored set
             GET_STATUS          @< CFE_TBL_GetStatus on a schedule tick
             VALIDATE            @< CFE_TBL_Validate on a schedule tick
@@ -50,9 +49,9 @@ module FPrimeCfs {
             V3_DUPLICATE_ID @< A parameter ID appears in more than one used slot
         }
 
-        # ----------------------------------------------------------------------
-        # General ports
-        # ----------------------------------------------------------------------
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+#General ports
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
 
         @ Port to get parameter values
         guarded input port getPrm: Fw.PrmGet
@@ -69,9 +68,9 @@ module FPrimeCfs {
         @ Ping output port
         output port pingOut: Svc.Ping
 
-        # ----------------------------------------------------------------------
-        # Special ports
-        # ----------------------------------------------------------------------
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+#Special ports
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
 
         @ Event port
         event port logOut
@@ -85,9 +84,9 @@ module FPrimeCfs {
         @ Time get port
         time get port timeCaller
 
-        # ----------------------------------------------------------------------
-        # Events
-        # ----------------------------------------------------------------------
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+#Events
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
 
         @ A ground-commanded table activation replaced the active table
         event TableUpdated() \
@@ -143,9 +142,9 @@ module FPrimeCfs {
             severity warning high \
             format "Recovered parameter table violates rule {}: loading the table file"
 
-        # ----------------------------------------------------------------------
-        # Telemetry
-        # ----------------------------------------------------------------------
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+#Telemetry
+#-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
 
         @ Count of TableUpdated events
         telemetry TableUpdatedCount: U32 update on change

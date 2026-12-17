@@ -331,7 +331,7 @@ Unit tests link the component against stub implementations of the `CFE_TBL_*` ca
 | ValidationRules | The validation function returns each rule's code for its violation and success otherwise. | REQ-TblPrmDb-008 |
 | TickNothingPending | A tick with nothing pending keeps the table address and serves gets. | REQ-TblPrmDb-009 |
 | TickValidates | A tick with a validation pending validates the image and keeps serving the table. | REQ-TblPrmDb-009 |
-| TickActivates | A tick with an update pending serves the new table and reports `FROM_GROUND`. | REQ-TblPrmDb-009, REQ-TblPrmDb-010, REQ-TblPrmDb-011, REQ-TblPrmDb-026 |
+| TickActivates | Each of two pending updates emits one `TableUpdated` and serves the new table as `FROM_GROUND`. | REQ-TblPrmDb-009, REQ-TblPrmDb-010, REQ-TblPrmDb-011, REQ-TblPrmDb-026 |
 | SetTableFull | A set of a new ID into a full table is discarded with `TableFull`. | REQ-TblPrmDb-014 |
 | SetValueTooLarge | A set larger than `SLOT_VALUE_SIZE` is discarded with `ValueTooLarge`. | REQ-TblPrmDb-015 |
 | SetNotLoaded | A set with no table loaded is discarded with `TableNotLoaded`. | REQ-TblPrmDb-016 |
@@ -340,10 +340,14 @@ Unit tests link the component against stub implementations of the `CFE_TBL_*` ca
 | ModifiedError | A failing table-modified call emits `TableServiceError`; the value stays stored. | REQ-TblPrmDb-018 |
 | ShortFileFallsBack | A short or partial file load is reported and the empty table is loaded. | REQ-TblPrmDb-018, REQ-TblPrmDb-025 |
 | EmptyTableFallback | A failed file load loads the empty table, which then accepts sets; state says `EMPTY`. | REQ-TblPrmDb-025, REQ-TblPrmDb-026, REQ-TblPrmDb-027 |
-| TickErrorThrottle | Identical consecutive tick errors emit one event; a changed or recurring error emits another. | REQ-TblPrmDb-019 |
+| TickErrorThrottle | For each tick call, repeated identical errors emit one event with that status; a change emits another. | REQ-TblPrmDb-019 |
 | NotCritical | A registration without a critical copy emits `TableNotCritical` and continues. | REQ-TblPrmDb-020 |
 | ConcurrentGetSet | Getters in other tasks see only whole prior or new values during sets and activations. | REQ-TblPrmDb-021 |
 | EventCounters | Each repeatable event increments its own counter channel by one. | REQ-TblPrmDb-022 |
 | Ping | A ping is returned with the key it carried. | REQ-TblPrmDb-023 |
 | StateTransitions | `TableState` is written once per change across registration failure, load and activation. | REQ-TblPrmDb-026 |
 | ActivationFailureKeepsTable | A failed update is reported and the prior table is served again. | REQ-TblPrmDb-009, REQ-TblPrmDb-019 |
+| TickAddressLost | A failed tick get-address reports `NOT_LOADED` and refuses gets and sets; the next tick restores service. | REQ-TblPrmDb-016, REQ-TblPrmDb-017, REQ-TblPrmDb-026 |
+| SetupBothLoadsFail | With both loads failing, state is `NOT_LOADED` with no `TableLoaded`; an activation then serves. | REQ-TblPrmDb-016, REQ-TblPrmDb-017, REQ-TblPrmDb-026, REQ-TblPrmDb-027 |
+| GetCorruptCounts | A used count or slot size above the limits, read from the table, is treated as absent data. | REQ-TblPrmDb-002, REQ-TblPrmDb-003 |
+| UpdateInfoStatuses | Information statuses of the update leave the table served and emit no event. | REQ-TblPrmDb-009, REQ-TblPrmDb-019 |
