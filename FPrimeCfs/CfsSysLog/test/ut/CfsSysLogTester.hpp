@@ -37,10 +37,12 @@ class RecordingHook : public Fw::AssertHook {
 
     std::vector<std::string> calls;       //!< "report" and "do", in order
     std::vector<FwSizeType> entriesSeen;  //!< System log entries written when each call arrived
+    FILE_NAME_ARG lastFile = 0;
     FwSizeType lastLineNo = 0;
     FwSizeType lastNumArgs = 0;
     FwAssertArgType lastArgs[6] = {0, 0, 0, 0, 0, 0};
-    FwSizeType nestedReports = 0;  //!< Assertions to raise, nested, from inside reportAssert
+    FwSizeType nestedReports = 0;   //!< Assertions to raise, nested, from inside reportAssert
+    FwSizeType siblingReports = 0;  //!< Assertions the outermost reportAssert raises one after another
 };
 
 class CfsSysLogTester : public ::testing::Test {

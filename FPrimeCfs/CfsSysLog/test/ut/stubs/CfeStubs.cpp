@@ -75,6 +75,7 @@ extern "C" CFE_Status_t CFE_ES_WriteToSysLog(const char* SpecStringPtr, ...) {
 extern "C" void CFE_ES_ExitApp(uint32 ExitStatus) {
     std::lock_guard<std::mutex> lock(CfeStub::s_mutex);
     CfeStub::s_state.exitStatuses.push_back(ExitStatus);
+    CfeStub::s_state.entriesAtExit.push_back(CfeStub::s_state.entries.size());
 }
 
 extern "C" CFE_Status_t CFE_ES_GetAppID(CFE_ES_AppId_t* AppIdPtr) {

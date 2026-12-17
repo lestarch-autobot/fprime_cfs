@@ -75,7 +75,7 @@ External References
 | OSAL task API, `src/os/inc/osapi-task.h` | nasa/osal commit d2d877a (`OS_TaskDelay`, `OS_TaskGetId`) | ICD | task delay, calling task ID |
 | OSAL console API, `src/os/inc/osapi-printf.h` | nasa/osal commit d2d877a (`OS_printf`) | ICD | console echo of each entry, made by cFE |
 | OSAL ID map API, `src/os/inc/osapi-idmap.h`, `osconfig.h` | nasa/osal commit d2d877a (`OS_ObjectIdToArrayIndex`, `OS_MAX_TASKS`) | ICD | index of a task ID, below `OS_MAX_TASKS`; error status for a non-task ID |
-| `FPrimeCfs.CfsFatalHandler` design, `FPrimeCfs/CfsFatalHandler/docs/sdd.md` | lestarch-autobot/fprime_cfs branch `devin/1796928138-cfs-fatal-handler`, commit e9ffb9b | SDD | FATAL trace write, ES exit on a FATAL |
+| `FPrimeCfs.CfsFatalHandler` design, `FPrimeCfs/CfsFatalHandler/docs/sdd.md` | lestarch-autobot/fprime_cfs branch `devin/1796928138-cfs-fatal-handler`, commit 5cd0373 | SDD | FATAL trace write, ES exit on a FATAL |
 
 ## 3. Design
 
@@ -90,7 +90,7 @@ the module are listed in 3.4.
 ```mermaid
 classDiagram
     class CfsSysLog {
-        +write(const char* text, FwSizeType size)$ void
+        +write(const CHAR* text, FwSizeType size)$ void
         +write(const Fw::ConstStringBase& message)$ void
     }
     class CfsSysLogAssertHook {
@@ -100,6 +100,8 @@ classDiagram
         +doAssert() void
         -m_earlier : Fw::AssertHook*
         -m_handling : bool[OS_MAX_TASKS]
+        -m_registered : bool
+        -s_hook : CfsSysLogAssertHook$
     }
     class AssertHook["Fw::AssertHook"]
     AssertHook <|-- CfsSysLogAssertHook
@@ -117,7 +119,7 @@ namespace FPrimeCfs {
 class CfsSysLog {
   public:
     //! Write a message: at most size bytes of text, ending at the first NUL
-    static void write(const char* text, FwSizeType size);
+    static void write(const CHAR* text, FwSizeType size);
     //! Write an F Prime string
     static void write(const Fw::ConstStringBase& message);
 };
@@ -157,6 +159,9 @@ caller's stack, and cFE serializes the writes to the log.
 |---|---|---|
 | `m_earlier` | `nullptr` or a hook | Hook registered when `install()` ran; receives every report and action. `nullptr`: the hook stops the application itself |
 | `m_handling[OS_MAX_TASKS]` | `false`, `true` per OSAL task | `true` while that task's outermost assertion is inside `reportAssert`. Index from `OS_ObjectIdToArrayIndex(OS_OBJECT_TYPE_OS_TASK, OS_TaskGetId(), &index)` |
+
+| `m_registered` | `false`, `true` | `true` once `install()` has registered the hook, so a repeated `install()` does not register it again |
+| `s_hook` (static) | one object | The module's only hook, the one `install()` registers |
 
 Each task reads and writes only its own element, so the array needs no lock
 and two tasks asserting at once do not disturb each other. The module holds one
@@ -209,6 +214,10 @@ Changes outside the module:
 | `FPrimeCfs/Subtopologies/CfsCore/SubtopologyTopologyDefs.hpp` | Includes `FPrimeCfs/CfsSysLog/CfsSysLogAssertHook.hpp` |
 | `FPrimeCfs/Subtopologies/CfsCore/CMakeLists.txt` | Depends on `FPrimeCfs_CfsSysLog` |
 | `config/FPrimeCfsConfig/CMakeLists.txt` | Registers `CfsSysLogCfg.hpp` as a configuration header |
+| `.github/workflows/ci.yml` | Installs gdb and runs `test/int/cfs_syslog_integration_test.py` against the reference deployment |
+| `README.md` | Lists the library |
+| `FPrimeCfs/Subtopologies/CfsCore/docs/sdd.md` | States that `fatalAdapter` installs the hook |
+| `.gitignore` | Ignores Python bytecode caches |
 
 The module links the cFE `core_api` target when it exists; otherwise, in the
 F Prime unit-test build, it compiles against the stub `cfe.h` of its
@@ -247,7 +256,10 @@ returning. A task with no OSAL array index is never treated as nested.
 
 Stack use: the outermost `reportAssert` adds one `FW_ASSERT_TEXT_SIZE` buffer
 (256 bytes) and one entry buffer (`SYSLOG_ENTRY_TEXT_SIZE` + 1, 123 bytes),
-both released before the earlier hook runs. Log use: assert text of the full
+both released before the earlier hook runs. These are the module's own
+frames; inside the cFE call, `CFE_ES_WriteToSysLog` and its `OS_printf` echo add
+their own entry-sized buffers (about 320 bytes at cFE c5fb2b4 and OSAL d2d877a)
+and the `vsnprintf` frames. Log use: assert text of the full
 `FW_ASSERT_TEXT_SIZE` takes 3 entries, about 330 of the reference's 3072 log
 bytes with the cFE timestamps.
 
@@ -279,6 +291,10 @@ with distinct stub task IDs. Each test deregisters the hook and calls
 None. The system log is read with the cFE ES system log commands.
 
 ## 5. Example Uses
+
+Forwarded assertion once `FPrimeCfs.CfsFatalHandler` is integrated (section
+3.4). In this change `CfsCore` instantiates `Svc.FatalHandler` in its place,
+which ends the whole cFS process:
 
 ```mermaid
 sequenceDiagram
@@ -322,14 +338,17 @@ sequenceDiagram
 | Dropped spaces | cFE strips whitespace from the end of every entry, so a message split right after a space reads in the log without that space. |
 | Interleaving | Entries of messages written at the same time by different tasks may interleave; each entry stays whole. |
 | Console echo | cFE echoes every system log entry to the cFS console, so assert text shows there as well. |
-| Full log | In discard mode, the cFE default after a processor reset, a full log keeps none of a new message and nothing reports the loss; the text still shows on the cFS console. In overwrite mode cFE writes over the oldest entries. Clear the log or select overwrite mode to keep new assert text. |
+| Full log | In discard mode, the cFE default after a processor reset, a full log keeps only what still fits: the leading part of one entry, without the mark, and no later entry. Nothing reports the loss; the text still shows on the cFS console. In overwrite mode cFE writes over the oldest entries. Clear the log or select overwrite mode to keep new assert text. |
 | Registration order | `Svc::AssertFatalAdapter` registers its hook when constructed and does not call the hook before it, so the assert hook is registered after it. |
 | Nested assertion | An assertion raised by a task while its earlier assertion is inside `reportAssert` is nested: forwarded but not written. Every other assertion is outermost. |
+| Entry cap and assert text | The default `SYSLOG_MAX_ENTRIES_PER_MESSAGE` is sized from `FW_FIXED_LENGTH_STRING_SIZE`, not from `FW_ASSERT_TEXT_SIZE`. A project that raises `FW_ASSERT_TEXT_SIZE` above the capacity (3 x 122 bytes by default) gets long assert text cut with the mark unless it also raises the cap. |
+| Reused task slot | `m_handling` is indexed by OSAL task slot. If a task ends while its element is `true` (its application was stopped inside the forward) and OSAL gives the slot to a new task before `install()` runs again, that task's assertions are forwarded but not written. With the application restarted, `install()` runs and clears it; the case remains for a task of another cFS application. |
 | Embedded NUL | Text after the first NUL byte of a message is not written. |
 | Returned ES exit, non-core task | The calling task is held and never released, with any guarded-port lock it holds. At cFE c5fb2b4 ES itself holds an external-application task and returns only for a core application or a task it does not know, so the hook's hold is reached only for a task ES does not know, on which ES exit cannot stop the application, or if a later cFE changes that. |
 | Returned ES exit, core task | On a cFE core task `doAssert` returns and the code after the failed `FW_ASSERT` runs, unless `FW_ASSERTIONS_ALWAYS_ABORT` is set, which ends the cFS process. |
+| FATAL handler in this change | `CfsCore` instantiates `Svc.FatalHandler`, so a forwarded assertion's FATAL ends the whole cFS process, after its text is in the system log. Stopping only the application needs `FPrimeCfs.CfsFatalHandler` (section 3.4). |
 | Forwarded assertion | With `Svc::AssertFatalAdapter` as the earlier hook, the FATAL handler runs on the asserting task inside `reportAssert`. Where its ES exit does not return, `doAssert` is not reached and the task's `m_handling` element stays `true` until `install()` runs again. When no FATAL reaches the handler (adapter `Log` port not yet connected, more than `FW_ASSERT_COUNT_MAX` assertions in progress, `FatalAnnounce` not connected) or the handler returns, `doAssert` returns and the task runs on past the failed `FW_ASSERT`. In the first two cases the adapter calls C `assert(false)`, which ends the cFS process unless `NDEBUG` is defined. This is core F Prime behavior with that adapter. |
-| Assertions before registration | An assertion raised before `CfsCore` runs its configuration phase, such as one in a component `init`, is not written to the system log. |
+| Assertions before registration | An assertion raised before `CfsCore` runs its configuration phase (`configComponents`), such as one in a component `init`, in connecting components or in command registration, is not written to the system log. |
 | Blocking | `CFE_ES_WriteToSysLog`, `CFE_ES_ExitApp`, `CFE_ES_GetAppID` and `CFE_ES_GetAppInfo` take the ES shared-data lock, and the console echo takes the OSAL console lock. An assertion raised while the calling task holds one of them does not complete. |
 | Entry size | cFE has no public constant for the text of one system log entry; `CFE_MISSION_EVS_MAX_MESSAGE_LENGTH` is what its private `cfe_es_log.h` leaves for text at c5fb2b4. A cFE that leaves less cuts each entry's end without the mark. |
 | Repeated assertions | Every outermost assertion is written, with no rate limit. Assertions that return and repeat fill the log, and in overwrite mode erase the first one. |

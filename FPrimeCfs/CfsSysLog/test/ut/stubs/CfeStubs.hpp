@@ -24,17 +24,18 @@ struct Entry {
 
 //! Calls recorded and values returned; guarded by an internal mutex
 struct State {
-    std::vector<Entry> entries;        //!< CFE_ES_WriteToSysLog calls, in order
-    CFE_Status_t writeStatus;          //!< Returned by CFE_ES_WriteToSysLog
-    std::vector<uint32> exitStatuses;  //!< CFE_ES_ExitApp arguments, in order
-    CFE_Status_t getAppIdStatus;       //!< Returned by CFE_ES_GetAppID
-    CFE_Status_t getAppInfoStatus;     //!< Returned by CFE_ES_GetAppInfo
-    uint32 appType;                    //!< Application type reported by CFE_ES_GetAppInfo
-    int32 indexStatus;                 //!< Returned by OS_ObjectIdToArrayIndex
-    std::vector<uint32> delays;        //!< OS_TaskDelay arguments, in order
-    uint32 delaysBeforeThreadExit;     //!< OS_TaskDelay ends the calling thread at
-                                       //!< this many calls
-    void (*onWrite)();                 //!< Called inside each CFE_ES_WriteToSysLog, or nullptr
+    std::vector<Entry> entries;         //!< CFE_ES_WriteToSysLog calls, in order
+    CFE_Status_t writeStatus;           //!< Returned by CFE_ES_WriteToSysLog
+    std::vector<uint32> exitStatuses;   //!< CFE_ES_ExitApp arguments, in order
+    std::vector<size_t> entriesAtExit;  //!< Entries recorded when each CFE_ES_ExitApp call arrived
+    CFE_Status_t getAppIdStatus;        //!< Returned by CFE_ES_GetAppID
+    CFE_Status_t getAppInfoStatus;      //!< Returned by CFE_ES_GetAppInfo
+    uint32 appType;                     //!< Application type reported by CFE_ES_GetAppInfo
+    int32 indexStatus;                  //!< Returned by OS_ObjectIdToArrayIndex
+    std::vector<uint32> delays;         //!< OS_TaskDelay arguments, in order
+    uint32 delaysBeforeThreadExit;      //!< OS_TaskDelay ends the calling thread at
+                                        //!< this many calls
+    void (*onWrite)();                  //!< Called inside each CFE_ES_WriteToSysLog, or nullptr
 };
 
 //! Reset the recorded calls and return values

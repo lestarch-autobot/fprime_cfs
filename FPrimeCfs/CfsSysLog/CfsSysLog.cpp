@@ -27,8 +27,12 @@ void CfsSysLog::write(const CHAR* text, FwSizeType size) {
     const FwSizeType entries = cut ? CfsSysLogCfg::SYSLOG_MAX_ENTRIES_PER_MESSAGE
                                    : ((length + SYSLOG_ENTRY_TEXT_SIZE - 1) / SYSLOG_ENTRY_TEXT_SIZE);
 
+    // textLength > (entries - 1) * SYSLOG_ENTRY_TEXT_SIZE: by the count of an
+    // uncut message, and for a cut one because the mark fits in one entry
+    // (static_assert in CfsSysLog.hpp). So remaining is positive and the mark
+    // fits behind the last entry's text.
     for (FwSizeType entry = 0; entry < entries; entry++) {
-        CHAR entryText[SYSLOG_ENTRY_TEXT_SIZE + 1];
+        CHAR entryText[SYSLOG_ENTRY_TEXT_SIZE + 1] = {};
         const FwSizeType offset = entry * SYSLOG_ENTRY_TEXT_SIZE;
         const FwSizeType remaining = textLength - offset;
         const FwSizeType count = (remaining < SYSLOG_ENTRY_TEXT_SIZE) ? remaining : SYSLOG_ENTRY_TEXT_SIZE;

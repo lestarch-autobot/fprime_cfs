@@ -113,10 +113,12 @@ class CfsUnderGdb:
 def assertion_run(tmp_path_factory):
     """Raise one assertion on an F Prime task, dump the system log; yield what was observed"""
     exe_dir = os.environ.get("CFS_EXE_DIR")
+    # In CI a missing prerequisite is a failure, not a skip
+    missing = pytest.fail if os.environ.get("CI") else pytest.skip
     if not exe_dir:
-        pytest.skip("CFS_EXE_DIR is not set")
+        missing("CFS_EXE_DIR is not set")
     if shutil.which("gdb") is None:
-        pytest.skip("gdb is not installed")
+        missing("gdb is not installed")
     exe = os.environ.get("CFS_EXE", "core-cpu1")
     ram_dir = Path(os.environ.get("CFS_RAM_DIR", "/dev/shm/osal:RAM"))
     port = int(os.environ.get("CFS_CMD_PORT", "1234"))
@@ -163,6 +165,8 @@ def assertion_run(tmp_path_factory):
         }
     finally:
         cfs.stop()
+        if dump.exists():
+            dump.unlink()
 
 
 def test_assert_text_in_system_log_dump(assertion_run):

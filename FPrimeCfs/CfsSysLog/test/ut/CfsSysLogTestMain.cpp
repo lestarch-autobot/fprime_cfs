@@ -2,7 +2,6 @@
 // \title  CfsSysLogTestMain.cpp
 // \brief  Unit tests of the CfsSysLog writer and assert hook
 // ======================================================================
-#include <pthread.h>
 #include <thread>
 
 #include "CfsSysLogTester.hpp"
@@ -132,6 +131,9 @@ TEST_F(CfsSysLogTester, EachEntryOnceWhateverTheStatus) {
         CfsSysLog::write(message.c_str(), message.size());
         state = CfeStub::get();
         ASSERT_EQ(state.entries.size(), MAX_ENTRIES) << "status " << status;
+        for (FwSizeType entry = 0; entry < MAX_ENTRIES; entry++) {
+            ASSERT_EQ(state.entries[entry].text, message.substr(entry * ENTRY, ENTRY)) << "status " << status;
+        }
         ASSERT_TRUE(state.delays.empty()) << "status " << status;
         ASSERT_TRUE(state.exitStatuses.empty()) << "status " << status;
     }
@@ -214,11 +216,13 @@ TEST_F(CfsSysLogTester, FwAssertReachesHook) {
 // REQ-CFSSYSLOG-014
 TEST_F(CfsSysLogTester, HookForwardsAfterWriting) {
     reinstall(&this->m_recorder);
-    hook().reportAssert(TEST_ASSERT_FILE, 11, 6, 1, 2, 3, 4, 5, 6);
+    FILE_NAME_ARG file = TEST_ASSERT_FILE;
+    hook().reportAssert(file, 11, 6, 1, 2, 3, 4, 5, 6);
     hook().doAssert();
     ASSERT_EQ(this->m_recorder.calls, std::vector<std::string>({"report", "do"}));
     // The text was in the log when the report arrived
     ASSERT_EQ(this->m_recorder.entriesSeen[0], 1U);
+    ASSERT_EQ(this->m_recorder.lastFile, file);
     ASSERT_EQ(this->m_recorder.lastLineNo, 11U);
     ASSERT_EQ(this->m_recorder.lastNumArgs, 6U);
     for (FwSizeType arg = 0; arg < 6; arg++) {
@@ -239,6 +243,8 @@ TEST_F(CfsSysLogTester, NoEarlierHookExitsAppAndHoldsNonCoreTask) {
     state = CfeStub::get();
     ASSERT_EQ(state.exitStatuses, std::vector<uint32>({CFE_ES_RunStatus_APP_ERROR}));
     ASSERT_EQ(texts(), std::vector<std::string>({ASSERT_EXIT_RETURNED_TEXT}));
+    // Nothing was written before ES exit was requested
+    ASSERT_EQ(state.entriesAtExit, std::vector<FwSizeType>({0}));
     // The loop was still delaying when the stub ended the thread
     ASSERT_EQ(state.delays, std::vector<uint32>(3, ASSERT_HOLD_DELAY_MS));
 }
@@ -270,6 +276,7 @@ TEST_F(CfsSysLogTester, NoEarlierHookReturnsOnCoreTask) {
     state = CfeStub::get();
     ASSERT_EQ(state.exitStatuses, std::vector<uint32>({CFE_ES_RunStatus_APP_ERROR}));
     ASSERT_EQ(texts(), std::vector<std::string>({ASSERT_EXIT_RETURNED_TEXT}));
+    ASSERT_EQ(state.entriesAtExit, std::vector<FwSizeType>({0}));
     ASSERT_TRUE(state.delays.empty());
 }
 
@@ -285,7 +292,17 @@ TEST_F(CfsSysLogTester, NestedAssertionIsForwardedNotWritten) {
     ASSERT_EQ(texts(), std::vector<std::string>({assertText(30, 0, 0, 0)}));
     // The next assertion of the task is outermost again
     hook().reportAssert(TEST_ASSERT_FILE, 31, 0, 0, 0, 0, 0, 0, 0);
-    ASSERT_EQ(texts().size(), 2U);
+    ASSERT_EQ(texts(), std::vector<std::string>({assertText(30, 0, 0, 0), assertText(31, 0, 0, 0)}));
+}
+
+// REQ-CFSSYSLOG-018: a nested assertion that returns leaves the task handling
+// its outermost one
+TEST_F(CfsSysLogTester, SiblingNestedAssertionsAreNotWritten) {
+    reinstall(&this->m_recorder);
+    this->m_recorder.siblingReports = 2;
+    hook().reportAssert(TEST_ASSERT_FILE, 40, 0, 0, 0, 0, 0, 0, 0);
+    ASSERT_EQ(this->m_recorder.calls, std::vector<std::string>({"report", "report", "do", "report", "do"}));
+    ASSERT_EQ(texts(), std::vector<std::string>({assertText(40, 0, 0, 0)}));
 }
 
 // REQ-CFSSYSLOG-018: nested detection is per task
@@ -294,12 +311,12 @@ TEST_F(CfsSysLogTester, OtherTasksAssertionIsWrittenWhileOneIsHandled) {
     setHandling(0, true);
     CfeStub::setTaskId(2);
     hook().reportAssert(TEST_ASSERT_FILE, 50, 0, 0, 0, 0, 0, 0, 0);
-    ASSERT_EQ(texts().size(), 1U);
+    ASSERT_EQ(texts(), std::vector<std::string>({assertText(50, 0, 0, 0)}));
     ASSERT_TRUE(getHandling(0));
     ASSERT_FALSE(getHandling(1));
     CfeStub::setTaskId(1);
     hook().reportAssert(TEST_ASSERT_FILE, 51, 0, 0, 0, 0, 0, 0, 0);
-    ASSERT_EQ(texts().size(), 1U);
+    ASSERT_EQ(texts(), std::vector<std::string>({assertText(50, 0, 0, 0)}));
 }
 
 // REQ-CFSSYSLOG-013: a task OSAL does not know is always outermost
@@ -310,7 +327,7 @@ TEST_F(CfsSysLogTester, TaskWithoutIndexIsWritten) {
     CfeStub::set(state);
     hook().reportAssert(TEST_ASSERT_FILE, 60, 0, 0, 0, 0, 0, 0, 0);
     hook().reportAssert(TEST_ASSERT_FILE, 61, 0, 0, 0, 0, 0, 0, 0);
-    ASSERT_EQ(texts().size(), 2U);
+    ASSERT_EQ(texts(), std::vector<std::string>({assertText(60, 0, 0, 0), assertText(61, 0, 0, 0)}));
     for (FwSizeType index = 0; index < OS_MAX_TASKS; index++) {
         ASSERT_FALSE(getHandling(index));
     }

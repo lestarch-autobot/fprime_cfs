@@ -21,6 +21,7 @@ void RecordingHook::reportAssert(FILE_NAME_ARG file,
                                  FwAssertArgType arg6) {
     this->calls.push_back("report");
     this->entriesSeen.push_back(CfeStub::get().entries.size());
+    this->lastFile = file;
     this->lastLineNo = lineNo;
     this->lastNumArgs = numArgs;
     const FwAssertArgType args[6] = {arg1, arg2, arg3, arg4, arg5, arg6};
@@ -33,6 +34,13 @@ void RecordingHook::reportAssert(FILE_NAME_ARG file,
         // Fw::SwAssert makes it
         Fw::AssertHook* const registered = Fw::AssertHook::getRegisteredHook();
         registered->reportAssert(file, lineNo + 100, 0, 0, 0, 0, 0, 0, 0);
+        registered->doAssert();
+    }
+    const FwSizeType siblings = this->siblingReports;
+    this->siblingReports = 0;
+    for (FwSizeType sibling = 0; sibling < siblings; sibling++) {
+        Fw::AssertHook* const registered = Fw::AssertHook::getRegisteredHook();
+        registered->reportAssert(file, lineNo + 200 + sibling, 0, 0, 0, 0, 0, 0, 0);
         registered->doAssert();
     }
 }

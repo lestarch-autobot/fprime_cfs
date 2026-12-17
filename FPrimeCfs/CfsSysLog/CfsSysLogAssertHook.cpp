@@ -4,7 +4,6 @@
 // ======================================================================
 #include "FPrimeCfs/CfsSysLog/CfsSysLogAssertHook.hpp"
 
-#include <cstring>
 
 namespace FPrimeCfs {
 
@@ -37,10 +36,13 @@ void CfsSysLogAssertHook::reportAssert(FILE_NAME_ARG file,
     // Nested: raised by this task while its earlier assertion is still inside
     // reportAssert
     const bool nested = indexed && this->m_handling[index];
+    // Outermost on a task OSAL knows: this call sets the task's flag and must
+    // clear it, so no return may sit between the two
+    const bool flagged = indexed && !nested;
+    if (flagged) {
+        this->m_handling[index] = true;
+    }
     if (!nested) {
-        if (indexed) {
-            this->m_handling[index] = true;
-        }
         // Formats the text and passes it to printAssert, releasing its buffer
         // before the forward
         Fw::AssertHook::reportAssert(file, lineNo, numArgs, arg1, arg2, arg3, arg4, arg5, arg6);
@@ -48,7 +50,7 @@ void CfsSysLogAssertHook::reportAssert(FILE_NAME_ARG file,
     if (this->m_earlier != nullptr) {
         this->m_earlier->reportAssert(file, lineNo, numArgs, arg1, arg2, arg3, arg4, arg5, arg6);
     }
-    if (indexed && !nested) {
+    if (flagged) {
         this->m_handling[index] = false;
     }
 }
@@ -67,6 +69,8 @@ void CfsSysLogAssertHook::doAssert() {
     }
     // Hold the task for good: F Prime code must not run past a failed assertion
     for (;;) {
+        // Status discarded: nothing else can be done on a failed delay, and the
+        // task must not run on
         (void)OS_TaskDelay(ASSERT_HOLD_DELAY_MS);
     }
 }
@@ -90,8 +94,7 @@ bool CfsSysLogAssertHook::isCoreTask() {
     CFE_ES_AppId_t appId = CFE_ES_APPID_UNDEFINED;
     bool core = false;
     if (CFE_ES_GetAppID(&appId) == CFE_SUCCESS) {
-        CFE_ES_AppInfo_t appInfo;
-        (void)::memset(&appInfo, 0, sizeof(appInfo));
+        CFE_ES_AppInfo_t appInfo = {};
         if (CFE_ES_GetAppInfo(&appInfo, appId) == CFE_SUCCESS) {
             core = (appInfo.Type == CFE_ES_AppType_CORE);
         }
