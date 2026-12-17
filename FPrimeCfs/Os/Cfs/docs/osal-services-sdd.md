@@ -27,10 +27,10 @@ Idiosyncrasies (behavior that differs from other F Prime `Os` implementations):
 | `Os::File::open` with `OPEN_SYNC_WRITE` | Returns `NOT_SUPPORTED`; no file is opened or created (REQ-OSCFS-059). | OSAL has no synchronous-write flag. |
 | `Os::File::flush` | Returns `OP_OK` without forcing data to the device (REQ-OSCFS-005). | OSAL has no file sync call. |
 | `Os::Memory::getUsage` | Returns `ERROR` with used and total zero on every OSAL port (REQ-OSCFS-060, 061). | The POSIX OSAL returns `OS_ERR_NOT_IMPLEMENTED` from `OS_HeapGetInfo`; other ports report free bytes only, not the used and total bytes `Os::Memory` returns. |
-| Failed path call whose cause OSAL does not report | The implementation probes the path with `OS_stat`. A probe that explains the failure selects the status in Tables 1 to 3; otherwise the generic error is returned. | The POSIX OSAL returns plain `OS_ERROR` for most path failures. |
+| Failed path call whose cause OSAL does not report | The implementation probes the path with `OS_stat`. A probe result that matches a probe row of Tables 1 to 3 selects that status; otherwise the generic error is returned. | The POSIX OSAL returns plain `OS_ERROR` for most path failures. |
 | `Os::FileSystem` working-directory calls | Return `NOT_SUPPORTED` (REQ-OSCFS-011). | OSAL has no working directory. |
 | `pend` when the caller does not hold the mutex | Not reported as `ERROR_MUTEX_NOT_HELD`; the failed OSAL release is reported under REQ-OSCFS-048. | OSAL does not expose mutex ownership. |
-| Mutex, condition variable or counting semaphore constructed before OSAL initialization | Not supported; construction asserts under REQ-OSCFS-021, 027 and 050. A cFS application loaded by cFE ES is constructed after OSAL initialization. An application linked statically into the cFE core (`STATIC_APPLIST`) constructs its global objects before `OS_API_Init` and is therefore not supported. Provisional, pending testing. | The OSAL object is created in the constructor. |
+| Mutex, condition variable or counting semaphore constructed before OSAL initialization | Not supported; construction asserts under REQ-OSCFS-021, 027 and 050. A cFS application loaded by cFE ES is constructed after OSAL initialization. An application linked statically into the cFE core (`STATIC_APPLIST`) constructs its global objects before `OS_API_Init` and is therefore not supported. The same holds for a unit-test executable, which must initialize OSAL before any such object is constructed. Provisional, pending testing. | The OSAL object is created in the constructor. |
 | OSAL object limits | The deployment's OSAL configuration must allow the objects of Table 5; a shortfall asserts under REQ-OSCFS-021, 027 and 050. | OSAL object tables are fixed size. |
 
 "F Prime contract" below means the behavior documented in the named `Os`
@@ -79,7 +79,7 @@ header at the F Prime revision of section 3.
 | REQ-OSCFS-039 | A file written by the reference deployment to `/cf` shall appear in the cFS non-volatile directory. | Integration Test |
 | REQ-OSCFS-040 | `Os::FileSystem::removeDirectory` shall remove the directory through OSAL. | Unit Test |
 | REQ-OSCFS-041 | `Os::FileSystem::rename` shall rename the path through OSAL. | Unit Test |
-| REQ-OSCFS-042 | `Os::FileSystem::rename` between two OSAL volumes shall return `EXDEV_ERROR`. | Unit Test |
+| REQ-OSCFS-042 | `Os::FileSystem::rename` shall return `EXDEV_ERROR` when the OSAL rename fails and the two paths are on different OSAL volumes. | Unit Test |
 | REQ-OSCFS-043 | `Os::File::open` of a path that does not exist, in a mode that does not create, shall return `DOESNT_EXIST`. | Unit Test |
 | REQ-OSCFS-044 | `Os::Directory::read` shall return `NO_MORE_FILES` when no entry remains. | Unit Test |
 | REQ-OSCFS-045 | `Os::Directory::open` with `CREATE_EXCLUSIVE` shall return `ALREADY_EXISTS` when the directory exists. | Unit Test |
@@ -95,19 +95,21 @@ header at the F Prime revision of section 3.
 | REQ-OSCFS-056 | `Os::RawTime` deserialization from a buffer shorter than the serialized size shall return `Fw::FW_DESERIALIZE_BUFFER_EMPTY`. | Unit Test |
 | REQ-OSCFS-057 | A console message longer than the OSAL print buffer shall be written in consecutive pieces. | Unit Test |
 | REQ-OSCFS-059 | `Os::File::open` with `OPEN_SYNC_WRITE` shall return `NOT_SUPPORTED` without opening or creating a file. | Unit Test |
-| REQ-OSCFS-060 | `Os::Memory::getUsage` shall return `ERROR` with used and total zero when `OS_HeapGetInfo` fails, including `OS_ERR_NOT_IMPLEMENTED`. | Unit Test |
+| REQ-OSCFS-060 | `Os::Memory::getUsage` shall call `OS_HeapGetInfo` once per call and return `ERROR` with used and total zero when it fails, including `OS_ERR_NOT_IMPLEMENTED`. | Unit Test |
 | REQ-OSCFS-061 | `Os::Memory::getUsage` shall return `ERROR` with used and total zero when `OS_HeapGetInfo` succeeds. | Unit Test |
 
 The POSIX OSAL reports most failures as plain `OS_ERROR` (missing file, no
 space, no permission). Where a table row says "probe", the implementation asks
 OSAL for the state of the path (`OS_stat`). A status other than the generic
-error is returned only when the probe result explains the failure.
+error is returned only when the probe result matches a probe row of Tables 1
+to 3.
 
 **Table 1: OSAL file call result to `Os::File::Status`**
 
 | OSAL result | Status |
 |---|---|
-| `OS_ERROR` from open, path does not exist (probe) | `DOESNT_EXIST` |
+| `OS_ERROR` from open in `OPEN_READ`, probe fails | `DOESNT_EXIST` |
+| `OS_ERROR` from open in a creating mode, probe fails | `OTHER_ERROR` |
 | `OS_ERROR` from open, path exists (probe) | `OTHER_ERROR` |
 | `OS_ERR_NO_FREE_IDS` | `NO_MORE_RESOURCES` |
 | `OS_FS_ERR_PATH_TOO_LONG`, `OS_FS_ERR_NAME_TOO_LONG`, `OS_FS_ERR_PATH_INVALID` | `INVALID_ARGUMENT` |
@@ -121,8 +123,8 @@ error is returned only when the probe result explains the failure.
 
 | OSAL result | Status |
 |---|---|
-| `OS_ERROR`, source path does not exist (probe) | `DOESNT_EXIST` |
-| `OS_ERROR` from rename, source exists (probe), source and destination on different OSAL volumes | `EXDEV_ERROR` |
+| `OS_ERROR`, probe of the source path fails | `DOESNT_EXIST` |
+| `OS_ERROR` from rename, source exists (probe), source and destination under different OSAL virtual mount points | `EXDEV_ERROR` |
 | `OS_ERROR` from `removeDirectory`, path is a directory (probe) | `OTHER_ERROR` |
 | `OS_ERROR` from `removeDirectory`, path is a file (probe) | `NOT_DIR` |
 | `OS_ERROR` from `removeFile`, path is a directory (probe) | `IS_DIR` |
@@ -135,7 +137,8 @@ error is returned only when the probe result explains the failure.
 
 | OSAL result | Status |
 |---|---|
-| `OS_ERROR` from open, path does not exist (probe) | `DOESNT_EXIST` |
+| `OS_ERROR` from open without create, probe fails | `DOESNT_EXIST` |
+| `OS_ERROR` from create, probe fails | `OTHER_ERROR` |
 | `OS_ERROR` from open, path is a file (probe) | `NOT_DIR` |
 | `OS_ERROR` from create with `CREATE_EXCLUSIVE`, directory exists (probe) | `ALREADY_EXISTS` |
 | `OS_ERROR` from read | `NO_MORE_FILES` |
@@ -169,8 +172,16 @@ error is returned only when the probe result explains the failure.
 | `Os::ConditionVariable` | 1 condition variable |
 | `Os::CountingSemaphore` | 1 counting semaphore |
 | `Os::Queue` (generic priority queue) | 1 mutex, 2 condition variables |
+| `Os::Task` | 1 mutex |
+| F Prime framework (static) | 2 mutexes |
 | open `Os::File` | 1 open file |
 | open `Os::Directory` | 1 open directory |
+
+Minimum OSAL configuration: `OSAL_CONFIG_MAX_CONDVARS` at least 2 x queues +
+condition variables; `OSAL_CONFIG_MAX_MUTEXES` at least 2 + tasks + queues +
+mutexes; `OSAL_CONFIG_MAX_COUNT_SEMAPHORES`, `OSAL_CONFIG_MAX_NUM_OPEN_FILES`
+and `OSAL_CONFIG_MAX_NUM_OPEN_DIRS` at least the counting semaphores, open
+files and open directories in use at once.
 
 ## 3. External References
 
