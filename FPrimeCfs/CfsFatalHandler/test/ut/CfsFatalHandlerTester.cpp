@@ -33,17 +33,22 @@ CfsFatalHandlerTester ::~CfsFatalHandlerTester() {}
 
 CfsFatalHandlerTester::Outcome CfsFatalHandlerTester ::announceFatal(FwEventIdType id) {
     // The stubs leave the handler by longjmp. This assumes that no object with
-    // a non-empty destructor is alive in the handler at an ES or OSAL call
-    // (Fw::String has an empty destructor).
+    // a non-trivial destructor that does work is alive in the handler at an ES
+    // or OSAL call. The Fw::String of the handler is such an object by the C++
+    // rule (its destructor is user-provided) but that destructor is empty.
     // volatile: read after longjmp returns control to setjmp
     volatile Outcome outcome = Outcome::RETURNED;
-    const int escape = setjmp(CfeStub::state().escape);
-    if (escape == 0) {
-        this->invoke_to_FatalReceive(0, id);
-    } else if (escape == 1) {
-        outcome = Outcome::LEFT_IN_EXIT;
-    } else {
-        outcome = Outcome::LEFT_IN_HOLD;
+    // setjmp is the whole controlling expression of the switch, as ISO C requires
+    switch (setjmp(CfeStub::state().escape)) {
+        case 0:
+            this->invoke_to_FatalReceive(0, id);
+            break;
+        case 1:
+            outcome = Outcome::LEFT_IN_EXIT;
+            break;
+        default:
+            outcome = Outcome::LEFT_IN_HOLD;
+            break;
     }
     return outcome;
 }
@@ -140,6 +145,15 @@ void CfsFatalHandlerTester ::testSysLogWriteFails() {
     ASSERT_EQ(this->announceFatal(0x1234), Outcome::LEFT_IN_EXIT);
     ASSERT_EQ(CfeStub::state().calls.size(), 3U);
     checkExitSequence(0x1234);
+
+    // A failed write of the exit failure does not change the returned-exit path
+    CfeStub::reset();
+    CfeStub::state().writeStatus = CFE_ES_ERR_SYS_LOG_FULL;
+    CfeStub::state().exitAppMode = CfeStub::ExitAppMode::RETURNS;
+    CfeStub::state().appType = CFE_ES_AppType_CORE;
+    ASSERT_EQ(this->announceFatal(0x1234), Outcome::RETURNED);
+    EXPECT_EQ(countOf(Call::WRITE_TO_SYS_LOG), 2U);
+    EXPECT_EQ(countOf(Call::TASK_DELAY), 1U);
 }
 
 void CfsFatalHandlerTester ::testExitDelayFails() {

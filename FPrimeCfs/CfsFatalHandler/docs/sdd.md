@@ -104,7 +104,7 @@ The status of `OS_TaskDelay` is ignored: a failed delay does not stop the exit r
 
 Both system-log writes go through one private helper, `writeSysLog`, which calls
 `CFE_ES_WriteToSysLog`. It has the signature of `FPrimeCfs::CfsSysLog::write(const Fw::ConstStringBase&)`,
-the shared `fprime_cfs` system-log writer; once both are merged, the body of `writeSysLog` becomes
+the shared `fprime_cfs` system-log writer of a separate change that is not in this tree yet; once both are merged, the body of `writeSysLog` becomes
 that one call. The handler and `writeSysLog` raise no assertion and emit no event.
 
 ## 4. Ground Interface
@@ -152,8 +152,8 @@ sequenceDiagram
 ## 7. Tests
 
 Unit tests replace cFE and OSAL with stubs that record every call in order. The stubs leave the
-handler by `longjmp`, which assumes that no object with a non-empty destructor is alive in the
-handler at an ES or OSAL call. Integration tests run in
+handler by `longjmp`, which assumes that no object whose destructor does work is alive in the
+handler at an ES or OSAL call (the `Fw::String` of the handler has a user-provided, empty destructor). Integration tests run in
 the `fprime_cfs_reference` deployment (`test/int/test_fatal_handler.py`), where the
 `FPrimeApp.FatalTrigger` command `TRIGGER_FATAL` raises a FATAL on the command dispatcher task.
 

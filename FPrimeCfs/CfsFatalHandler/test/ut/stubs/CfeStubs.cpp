@@ -69,9 +69,9 @@ extern "C" CFE_Status_t CFE_ES_GetAppID(CFE_ES_AppId_t* AppIdPtr) {
 extern "C" CFE_Status_t CFE_ES_GetAppInfo(CFE_ES_AppInfo_t* AppInfo, CFE_ES_AppId_t AppId) {
     CfeStub::State& s = CfeStub::state();
     s.calls.push_back({CfeStub::Call::GET_APP_INFO, AppId, ""});
-    if (s.getAppInfoStatus == CFE_SUCCESS) {
-        AppInfo->Type = s.appType;
-    }
+    // Written on failure too, so that only the status check of the caller
+    // keeps a failed lookup from classifying the task
+    AppInfo->Type = s.appType;
     return s.getAppInfoStatus;
 }
 
