@@ -76,7 +76,7 @@ Table 3: constants
 
 | Document | Identifier / Revision | Type | Governs |
 |---|---|---|---|
-| cFE Table Services API | `cfe_tbl.h`, cFE v7.0.1 (`c5fb2b4d`) | ICD | register, load, manage, modified calls and status codes |
+| cFE Table Services API | `cfe_tbl.h`, cFE v7.0.1 (`c5fb2b4d`) | ICD | register, load, get-address, release-address, modified, get-status, validate and update calls and status codes |
 | F Prime parameter ports | `Fw/Prm/Prm.fpp`, F Prime `b9d46b64cf` | ICD | `Fw.PrmGet`, `Fw.PrmSet` |
 | `Svc::PrmDb` | `Svc/PrmDb/PrmDb.fpp`, F Prime `b9d46b64cf` | Other | port interface replaced |
 
@@ -118,7 +118,7 @@ The component kind and the names, types and kinds of `getPrm`, `setPrm`, `pingIn
 | `m_handle` | `CFE_TBL_Handle_t` | Handle of the registered table. |
 | `m_table` | `nullptr`, address | Active table address held between ticks; `nullptr` means no table is loaded. |
 | `m_contentsValid` | `false`, `true` | The active table passed Table 1. Initially `false`. Set `true` when the registration recovers contents that pass Table 1, by a load that succeeds in `setup`, or by a tick whose `CFE_TBL_Update` returns `CFE_SUCCESS`. Set `false` by `RecoveredTableInvalid`. |
-| `m_source` | `TableState` | Source of the valid active table (`RECOVERED`, `FROM_FILE`, `EMPTY`, `FROM_GROUND`); set when `m_contentsValid` is set `true`. |
+| `m_source` | `TableState` | Source of the valid active table (`RECOVERED`, `FROM_FILE`, `EMPTY`, `FROM_GROUND`); set when `m_contentsValid` is set `true`. `setup` passes it to `TableLoaded` as the `TableSource` of the same name. |
 | `m_tickErrorStatus[5]` | `CFE_Status_t` | Last error reported for each tick call (`GET_STATUS`, `VALIDATE`, `RELEASE_ADDRESS`, `UPDATE`, `TICK_GET_ADDRESS`), cleared when that call next returns no error. |
 | `m_<Event>Count` (five) | `U32` | Count of each Table 2 event that has a channel; stops at 4294967295 and does not wrap. |
 | `m_state` | `TableState` | Value last written to the `TableState` channel. Evaluated once at the end of `setup` and of each tick: `NOT_REGISTERED`, `NOT_LOADED` when no address is held, otherwise `m_source`. The release inside an activation is not reported. |
@@ -188,10 +188,10 @@ A call is admitted when a table is loaded, the value fits a slot, and the ID is 
 A call is admitted when the table is registered. It calls `CFE_TBL_GetStatus` and then:
 
 1. For `CFE_TBL_INFO_VALIDATION_PENDING` it calls `CFE_TBL_Validate`, which runs the validation function on the loaded image, with the address held and without the lock.
-2. For `CFE_TBL_INFO_UPDATE_PENDING` it takes the lock, sets `m_table` to `nullptr` and releases the address when one is held, calls `CFE_TBL_Update`, and when that returns `CFE_SUCCESS` sets `m_contentsValid` and `m_source` (`FROM_GROUND`) and emits `TableUpdated`. It obtains the address again when `m_contentsValid` is `true`, then releases the lock.
+2. For `CFE_TBL_INFO_UPDATE_PENDING` it takes the lock, sets `m_table` to `nullptr` and releases the address when one is held, calls `CFE_TBL_Update`, and when that returns `CFE_SUCCESS` sets `m_contentsValid` and `m_source` (`FROM_GROUND`). `CFE_TBL_INFO_NO_UPDATE_PENDING` and `CFE_TBL_INFO_TABLE_LOCKED` from that call leave the table unchanged and are not errors. It obtains the address again when `m_contentsValid` is `true`, then releases the lock.
 3. Otherwise, when no address is held and `m_contentsValid` is `true`, it obtains the address under the lock.
 
-With nothing pending a tick does not release the address, so a get during a tick is served. Each step runs regardless of an earlier step's error, and each error is reported per REQ-019. A table is loaded after the tick only when an address is held.
+With nothing pending a tick does not release the address, so a get during a tick is served. `TableUpdated` and the tick-call errors are emitted after the lock is released. Each step runs regardless of an earlier step's error, and each error is reported per REQ-019. A table is loaded after the tick only when an address is held.
 
 #### 3.5.4. pingIn
 
@@ -286,7 +286,7 @@ sequenceDiagram
 | `setPrm` reaches the Critical Data Store, not `TABLE_FILE`. | Set values survive a processor reset; they survive a power-on reset only after the table is dumped to the path `TABLE_FILE`. |
 | Each stored set recomputes the table CRC and rewrites the whole Critical Data Store copy in the component's task. | The time to serve a set grows with the table size; queued sets, ticks and pings wait behind it, and `setPrm` callers do not. |
 | A tick runs a pending validation or activation in the component's task. | Validation time grows with the square of `SLOT_CAPACITY` and an activation copies the whole table; queued sets and pings wait behind it. Size the rate group and the queue for the configured capacity. |
-| `getPrm` waits for the component lock. | A caller waits at most for one slot write or one activation (release, whole-table copy, obtain), not for the CRC, the Critical Data Store copy or a validation. |
+| `getPrm` waits for the component lock. | A caller waits at most for one slot write or one activation (release, whole-table copy, Critical Data Store rewrite, obtain), not for the CRC and Critical Data Store rewrite of a set, or a validation. |
 | A `setPrm` that finds the queue full asserts, as in `Svc::PrmDb`; a dropped `run` tick defers pending Table Services work to the next tick, and a dropped ping is seen by the health component. | Size the queue for the largest burst of parameter saves at the configured table size. |
 | A set is stored after the saving command completes, when the component's task reaches it, and a stored set emits no event. | A set is in the table and its Critical Data Store copy once the queue has drained; with no warning event, allow one rate-group period after the last `PRM_SAVE` before a dump or a commanded reset. |
 
@@ -299,4 +299,4 @@ sequenceDiagram
 
 ## 8. Tests
 
-The system-test table and the unit-test list are written in the test-design phase. Unit tests link the component against stub implementations of the `CFE_TBL_*` calls it uses, as `FPrimeCfs/Os/Cfs/test/ut/stubs` does for Executive Services; the stubs return scripted statuses and hold the table buffer.
+The system-test table and the unit-test list are written in the test-design phase. Unit tests link the component against stub implementations of the `CFE_TBL_*` calls it uses, as `FPrimeCfs/Os/Cfs/test/ut/stubs` does for Executive Services; the stubs return scripted statuses and hold the table buffer, and a stub `cfe.h` in the same directory supplies the cFE types, status codes and configuration limits the component uses.
