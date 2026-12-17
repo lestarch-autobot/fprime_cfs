@@ -58,7 +58,7 @@ module FPrimeCfs {
         @ Port to update parameters
         async input port setPrm: Fw.PrmSet
 
-        @ Schedule tick: performs pending Table Services work
+        @ Schedule tick: performs pending Table Services validations and activations
         async input port run: Svc.Sched drop
 
         @ Ping input port
