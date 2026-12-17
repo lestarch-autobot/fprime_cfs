@@ -55,14 +55,15 @@ void CfsFatalHandler ::FatalReceive_handler(FwIndexType portNum, FwEventIdType I
 // ----------------------------------------------------------------------
 
 void CfsFatalHandler ::writeSysLog(const char* format, U64 value) {
+    // A failed write has no other place to be reported, and must not stop the exit
     (void)CFE_ES_WriteToSysLog(format, value);
 }
 
 bool CfsFatalHandler ::callerIsHostingApplicationTask() {
     bool isHostingApplicationTask = false;
-    CFE_ES_AppId_t appId;
+    CFE_ES_AppId_t appId = CFE_ES_APPID_UNDEFINED;
     if (CFE_ES_GetAppID(&appId) == CFE_SUCCESS) {
-        CFE_ES_AppInfo_t appInfo;
+        CFE_ES_AppInfo_t appInfo = {};
         if (CFE_ES_GetAppInfo(&appInfo, appId) == CFE_SUCCESS) {
             // ES returns from CFE_ES_ExitApp for a core application task; the
             // hosting application is always an external one

@@ -45,6 +45,7 @@ The reusable components and topologies provided by F Prime can be used to constr
 | EvsMirror    | Text logger replacement publishing F Prime events to cFS Event Services (EVS). | [EvsMirror](./FPrimeCfs/EvsMirror/docs/sdd.md)  |
 | SchAppDriver | Drive F Prime rate groups from cFS scheduler (SCH) messages.    | [SchAppDriver](./FPrimeCfs/SchAppDriver/docs/sdd.md) |
 | CfsSystemTime | Time component backed by cFS time services (CFE_TIME).        | [CfsSystemTime](./FPrimeCfs/CfsSystemTime/docs/sdd.md) |
+| CfsFatalHandler | FATAL handler that stops the hosting cFS application through cFE ES; cFS keeps running. | [CfsFatalHandler](./FPrimeCfs/CfsFatalHandler/docs/sdd.md) |
 | PollingTimer | Rate group timer that is polled by the main program loop.       | [PollingTimer](./FPrimeCfs/PollingTimer/docs/sdd.md) |
 
 ## Subtopologies
@@ -52,7 +53,7 @@ The reusable components and topologies provided by F Prime can be used to constr
 | Subtopology | Purpose                                                          | SDD Link                                             |
 |-------------|------------------------------------------------------------------|------------------------------------------------------|
 | ComCfs      | Full cFS communications stack: app bridges, cFS secondary framers, space packet framing, cFS-aware routing, and the CfsBridge. | [ComCfs](./FPrimeCfs/Subtopologies/ComCfs/docs/sdd.md) |
-| CfsCore     | Core command and data handling with cFS choices: EvsMirror text logging, TlmPacketizer telemetry, CfsSystemTime time, SchAppDriver rate groups, EventManager event downlink. | [CfsCore](./FPrimeCfs/Subtopologies/CfsCore/docs/sdd.md) |
+| CfsCore     | Core command and data handling with cFS choices: EvsMirror text logging, TlmPacketizer telemetry, CfsSystemTime time, SchAppDriver rate groups, EventManager event downlink, CfsFatalHandler FATAL handling. | [CfsCore](./FPrimeCfs/Subtopologies/CfsCore/docs/sdd.md) |
 
 ## Integration and Usage
 

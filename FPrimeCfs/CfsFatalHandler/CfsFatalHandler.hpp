@@ -32,8 +32,8 @@ class CfsFatalHandler final : public CfsFatalHandlerComponentBase {
     //! Handler implementation for FatalReceive
     //!
     //! Stops the hosting cFS application through CFE_ES_ExitApp. Returns only
-    //! when CFE_ES_ExitApp returns on a task that ES does not resolve to the
-    //! hosting application.
+    //! when CFE_ES_ExitApp returns on a task that ES does not resolve to an
+    //! external application.
     void FatalReceive_handler(FwIndexType portNum,  //!< The port number
                               FwEventIdType Id      //!< The ID of the FATAL event
                               ) override;

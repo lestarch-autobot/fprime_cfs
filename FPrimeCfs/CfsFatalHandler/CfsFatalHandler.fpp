@@ -13,7 +13,7 @@ module FPrimeCfs {
     passive component CfsFatalHandler {
 
         @ FATAL announcement input port. Returns only when ES exit returns on a
-        @ task that ES does not resolve to the hosting application.
+        @ task that ES does not resolve to an external application.
         sync input port FatalReceive: Svc.FatalEvent
 
     }

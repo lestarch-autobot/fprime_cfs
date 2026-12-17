@@ -19,6 +19,7 @@ void reset() {
     s_state.calls.clear();
     s_state.exitAppMode = ExitAppMode::DOES_NOT_RETURN;
     s_state.writeStatus = CFE_SUCCESS;
+    s_state.taskDelayStatus = OS_SUCCESS;
     s_state.getAppIdStatus = CFE_SUCCESS;
     s_state.getAppInfoStatus = CFE_SUCCESS;
     s_state.appId = 7;
@@ -39,7 +40,7 @@ static bool exitAppCalled() {
 }  // namespace CfeStub
 
 extern "C" CFE_Status_t CFE_ES_WriteToSysLog(const char* SpecStringPtr, ...) {
-    char text[256];
+    char text[256] = {};
     va_list args;
     va_start(args, SpecStringPtr);
     (void)vsnprintf(text, sizeof(text), SpecStringPtr, args);
@@ -84,5 +85,5 @@ extern "C" int32 OS_TaskDelay(uint32 millisecond) {
             std::longjmp(s.escape, 2);
         }
     }
-    return OS_SUCCESS;
+    return s.taskDelayStatus;
 }

@@ -66,7 +66,7 @@ unsigned int CfsFatalHandlerTester ::countOf(Call::Kind kind) {
 }
 
 std::string CfsFatalHandlerTester ::expectedLine(FwEventIdType id, const char* suffix) {
-    char idText[32];
+    char idText[32] = {};
     (void)snprintf(idText, sizeof(idText), "0x%" PRIx64, static_cast<std::uint64_t>(id));
     return std::string("CfsFatalHandler: FATAL ") + idText + suffix;
 }
@@ -90,7 +90,6 @@ void CfsFatalHandlerTester ::checkExitFailureLogged(FwEventIdType id) {
     // Directly after the returned exit: before any lookup, hold delay or return
     EXPECT_EQ(calls[3].kind, Call::WRITE_TO_SYS_LOG);
     EXPECT_EQ(calls[3].text, expectedLine(id, ": CFE_ES_ExitApp returned\n"));
-    EXPECT_NE(calls[3].text, calls[0].text);
     EXPECT_EQ(countOf(Call::WRITE_TO_SYS_LOG), 2U);
 }
 
@@ -157,6 +156,8 @@ void CfsFatalHandlerTester ::testReturnedExitLogged() {
     const Case cases[] = {
         {CFE_ES_AppType_EXTERNAL, CFE_SUCCESS, CFE_SUCCESS, Outcome::LEFT_IN_HOLD},
         {CFE_ES_AppType_CORE, CFE_SUCCESS, CFE_SUCCESS, Outcome::RETURNED},
+        {CFE_ES_AppType_LIBRARY, CFE_SUCCESS, CFE_SUCCESS, Outcome::RETURNED},
+        {0, CFE_SUCCESS, CFE_SUCCESS, Outcome::RETURNED},
         {CFE_ES_AppType_EXTERNAL, CFE_ES_ERR_RESOURCEID_NOT_VALID, CFE_SUCCESS, Outcome::RETURNED},
         {CFE_ES_AppType_EXTERNAL, CFE_SUCCESS, CFE_ES_ERR_RESOURCEID_NOT_VALID, Outcome::RETURNED},
     };
@@ -227,12 +228,16 @@ void CfsFatalHandlerTester ::testReturnedExitUnknownTask() {
     EXPECT_EQ(CfeStub::state().delaysAfterExit, 0U);
 
     // ES reports a type that is neither core nor external
-    CfeStub::reset();
-    CfeStub::state().exitAppMode = CfeStub::ExitAppMode::RETURNS;
-    CfeStub::state().appType = 0;
-    CfeStub::state().holdDelaysToEscape = 1;
-    ASSERT_EQ(this->announceFatal(0x1234), Outcome::RETURNED);
-    EXPECT_EQ(CfeStub::state().delaysAfterExit, 0U);
+    const uint32 otherTypes[] = {0, CFE_ES_AppType_LIBRARY};
+    for (const uint32 otherType : otherTypes) {
+        CfeStub::reset();
+        CfeStub::state().exitAppMode = CfeStub::ExitAppMode::RETURNS;
+        CfeStub::state().appType = otherType;
+        CfeStub::state().holdDelaysToEscape = 1;
+        ASSERT_EQ(this->announceFatal(0x1234), Outcome::RETURNED);
+        checkExitSequence(0x1234);
+        EXPECT_EQ(CfeStub::state().delaysAfterExit, 0U);
+    }
 }
 
 }  // namespace FPrimeCfs
