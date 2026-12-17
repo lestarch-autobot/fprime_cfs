@@ -23,7 +23,7 @@ app. It is modeled after the F Prime `CdhCore` subtopology with cFS-specific cho
 | `version` | `Svc.Version` | Version reporting |
 | `evsMirror` | `FPrimeCfs.EvsMirror` | Text logger replacement |
 | `fatalAdapter` | `Svc.AssertFatalAdapter` | Assert-to-FATAL adapter |
-| `fatalHandler` | `Svc.FatalHandler` | Defined in `CfsCoreConfig/CfsCoreFatalHandlerConfig.fpp` |
+| `fatalHandler` | `FPrimeCfs.CfsFatalHandler` | Defined in `CfsCoreConfig/CfsCoreFatalHandlerConfig.fpp` |
 | `schAppDriver` | `FPrimeCfs.SchAppDriver` | cFS scheduler-driven rate group driver |
 | `cfsTime` | `FPrimeCfs.CfsSystemTime` | cFS-backed time provider |
 
