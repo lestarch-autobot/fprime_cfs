@@ -19,8 +19,8 @@ keep running.
 application counters correctly. That note concerns counters only. ES resolves the application from
 the calling task's ES record, so the call stops the application from the main task or a child task.
 
-The FATAL event itself is reported through the F Prime event system: `Svc.EventManager` downlinks
-it and then calls `FatalAnnounce`, which invokes this component. The log line of
+The FATAL event itself is reported through the F Prime event system: `Svc.EventManager` queues
+it for downlink and then calls `FatalAnnounce`, which invokes this component on the announcing task. The log line of
 REQ-CfsFatalHandler-002 is separate from that event. It is written with `Fw::Logger`, as
 `Svc.FatalHandler` does, and is a trace that the handler ran. Like `Svc.FatalHandler`, this
 component has no event ports: it cannot emit an event, and the application is about to stop.
