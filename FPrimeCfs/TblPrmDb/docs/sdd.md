@@ -34,7 +34,7 @@ holds the back-up copy. The component has no commands of its own: it removes `PR
 | REQ-TblPrmDb-018 | The component shall emit `TableServiceError` carrying each error status Table Services returns outside schedule ticks. | Unit Test |
 | REQ-TblPrmDb-019 | The component shall emit one status-carrying `TableServiceError` per run of identical consecutive tick-call errors. | Unit Test |
 | REQ-TblPrmDb-020 | The component shall emit `TableNotCritical` when Table Services registers the table without a critical copy. | Unit Test |
-| REQ-TblPrmDb-021 | The component shall return whole prior or new values for gets concurrent with table changes. | Integration Test |
+| REQ-TblPrmDb-021 | The component shall return whole prior or new values for gets concurrent with table changes. | Unit Test |
 | REQ-TblPrmDb-022 | The component shall count each Table 2 event that can occur more than once per start in that event's own telemetry channel. | Unit Test |
 | REQ-TblPrmDb-023 | The component shall return each health ping with the key it received. | Unit Test |
 | REQ-TblPrmDb-024 | The component build shall fail when the configured table exceeds the cFE single-buffer table size limit. | Inspection |
@@ -289,6 +289,7 @@ sequenceDiagram
 | `getPrm` waits for the component lock. | A caller waits at most for one slot write or one activation (release, whole-table copy, Critical Data Store rewrite, obtain), not for the CRC and Critical Data Store rewrite of a set, or a validation. |
 | A `setPrm` that finds the queue full asserts, as in `Svc::PrmDb`; a dropped `run` tick defers pending Table Services work to the next tick, and a dropped ping is seen by the health component. | Size the queue for the largest burst of parameter saves at the configured table size. |
 | A set is stored after the saving command completes, when the component's task reaches it, and a stored set emits no event. | A set is in the table and its Critical Data Store copy once the queue has drained; with no warning event, allow one rate-group period after the last `PRM_SAVE` before a dump or a commanded reset. |
+| REQ-TblPrmDb-021 is verified by a threaded unit test, not a system test. | A deployment calls `getPrm` only during start-up, before any set can arrive, so a running system cannot place a get beside a set or an activation. |
 
 | Out of scope | Owner |
 |---|---|
@@ -299,4 +300,50 @@ sequenceDiagram
 
 ## 8. Tests
 
-The system-test table and the unit-test list are written in the test-design phase. Unit tests link the component against stub implementations of the `CFE_TBL_*` calls it uses, as `FPrimeCfs/Os/Cfs/test/ut/stubs` does for Executive Services; the stubs return scripted statuses and hold the table buffer, and a stub `cfe.h` in the same directory supplies the cFE types, status codes and configuration limits the component uses.
+Unit tests link the component against stub implementations of the `CFE_TBL_*` calls it uses, as `FPrimeCfs/Os/Cfs/test/ut/stubs` does for Executive Services; the stubs return scripted statuses and hold the table buffer, and a stub `cfe.h` in the same directory supplies the cFE types, status codes and configuration limits the component uses. The unit-test build sets `SLOT_VALUE_SIZE` below `FW_PARAM_BUFFER_MAX_SIZE` and `SLOT_CAPACITY` to 4 so that `ValueTooLarge` and `TableFull` can be reached. System tests (L-numbered) are defined in the plan `test/system/TblPrmDb/plan.json` of the reference deployment; REQ-TblPrmDb-024 is verified by inspection of the `static_assert`s.
+
+| Test | Description | Requirements |
+|---|---|---|
+| L2-1 | Shows a table loaded, validated and activated from the ground replaces the stored values. | REQ-TblPrmDb-010, REQ-TblPrmDb-011 |
+| L3-1 | Shows a saved parameter value is served to its component after a cFE processor reset. | REQ-TblPrmDb-013 |
+| L3-2 | Shows the latest of two saved values is served after a cFE processor reset. | REQ-TblPrmDb-013 |
+| L3-3 | Shows values dumped to the table file are served after a power-on reset. | REQ-TblPrmDb-012 |
+| L4-1 | Shows 50 consecutive saves are each stored without a Table Services error. | REQ-TblPrmDb-013 |
+| L5-1 | Shows a ground image whose used-slot count exceeds the capacity is not activated. | REQ-TblPrmDb-008 |
+| L5-2 | Shows a ground image holding one parameter ID in two used slots is not activated. | REQ-TblPrmDb-008 |
+| L6-1 | Shows the component starts with an empty table when the table file is absent. | REQ-TblPrmDb-025 |
+| L6-2 | Shows a truncated table file is not served and the empty table is loaded. | REQ-TblPrmDb-025 |
+| L7-1 | Leaves an activated, dumped table that is served after a power-on reset. | REQ-TblPrmDb-010, REQ-TblPrmDb-011, REQ-TblPrmDb-012 |
+
+### Unit-test list
+
+| Test | Description | Requirements |
+|---|---|---|
+| GetStored | A get of a stored ID returns `VALID` and the stored bytes. | REQ-TblPrmDb-001 |
+| GetAbsent | A get of an absent ID returns `INVALID` and leaves the buffer unmodified. | REQ-TblPrmDb-002 |
+| SetNew | A set of an absent ID fills the first unused slot. | REQ-TblPrmDb-003 |
+| SetExisting | A set of a stored ID replaces that slot's value and size. | REQ-TblPrmDb-003 |
+| SetReportsModified | Each stored set makes one table-modified call; a discarded set makes none. | REQ-TblPrmDb-004 |
+| SetupRegistersCritical | Setup registers the configured name and size with the critical option and validation function. | REQ-TblPrmDb-005 |
+| SetupLoadsFile | Setup loads `TABLE_FILE` when nothing is recovered; state and event say `FROM_FILE`. | REQ-TblPrmDb-006, REQ-TblPrmDb-026, REQ-TblPrmDb-027 |
+| SetupRecoveredValid | Valid recovered contents are served without a file load; state and event say `RECOVERED`. | REQ-TblPrmDb-026, REQ-TblPrmDb-027 |
+| SetupRecoveredInvalid | For each Table 1 rule, invalid recovered contents emit `RecoveredTableInvalid` and load the file. | REQ-TblPrmDb-007 |
+| ValidationRules | The validation function returns each rule's code for its violation and success otherwise. | REQ-TblPrmDb-008 |
+| TickNothingPending | A tick with nothing pending keeps the table address and serves gets. | REQ-TblPrmDb-009 |
+| TickValidates | A tick with a validation pending validates the image and keeps serving the table. | REQ-TblPrmDb-009 |
+| TickActivates | A tick with an update pending serves the new table and reports `FROM_GROUND`. | REQ-TblPrmDb-009, REQ-TblPrmDb-010, REQ-TblPrmDb-011, REQ-TblPrmDb-026 |
+| SetTableFull | A set of a new ID into a full table is discarded with `TableFull`. | REQ-TblPrmDb-014 |
+| SetValueTooLarge | A set larger than `SLOT_VALUE_SIZE` is discarded with `ValueTooLarge`. | REQ-TblPrmDb-015 |
+| SetNotLoaded | A set with no table loaded is discarded with `TableNotLoaded`. | REQ-TblPrmDb-016 |
+| GetNotLoaded | A get with no table loaded returns `INVALID`. | REQ-TblPrmDb-017 |
+| SetupErrors | Each failing setup call emits `TableServiceError` with that call and status. | REQ-TblPrmDb-018 |
+| ModifiedError | A failing table-modified call emits `TableServiceError`; the value stays stored. | REQ-TblPrmDb-018 |
+| ShortFileFallsBack | A short or partial file load is reported and the empty table is loaded. | REQ-TblPrmDb-018, REQ-TblPrmDb-025 |
+| EmptyTableFallback | A failed file load loads the empty table, which then accepts sets; state says `EMPTY`. | REQ-TblPrmDb-025, REQ-TblPrmDb-026, REQ-TblPrmDb-027 |
+| TickErrorThrottle | Identical consecutive tick errors emit one event; a changed or recurring error emits another. | REQ-TblPrmDb-019 |
+| NotCritical | A registration without a critical copy emits `TableNotCritical` and continues. | REQ-TblPrmDb-020 |
+| ConcurrentGetSet | Getters in other tasks see only whole prior or new values during sets and activations. | REQ-TblPrmDb-021 |
+| EventCounters | Each repeatable event increments its own counter channel by one. | REQ-TblPrmDb-022 |
+| Ping | A ping is returned with the key it carried. | REQ-TblPrmDb-023 |
+| StateTransitions | `TableState` is written once per change across registration failure, load and activation. | REQ-TblPrmDb-026 |
+| ActivationFailureKeepsTable | A failed update is reported and the prior table is served again. | REQ-TblPrmDb-009, REQ-TblPrmDb-019 |
