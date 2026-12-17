@@ -28,19 +28,19 @@ Idiosyncrasies (behavior that differs from other F Prime `Os` implementations):
 | `Os::File::open` with `OPEN_SYNC_WRITE` | Returns `NOT_SUPPORTED`; no file is opened or created (REQ-OSCFS-059). | OSAL has no synchronous-write flag. |
 | `Os::File::flush` | Returns `OP_OK` without forcing data to the device (REQ-OSCFS-005). | OSAL has no file sync call. |
 | Failed path call whose cause OSAL does not report | The implementation probes the path with `OS_stat`. A probe result that matches a probe row of Tables 1 to 3 selects that status; otherwise the generic error is returned. | The POSIX OSAL returns plain `OS_ERROR` for most path failures. |
-| `DOESNT_EXIST` | Returned whenever `OS_stat` returns `OS_ERROR`. On the POSIX OSAL that also covers a path below an unsearchable directory, a path through a file, and an I/O error, where core F Prime returns `NO_PERMISSION`, `NOT_DIR` or another status. | The POSIX `OS_stat` returns plain `OS_ERROR` for every `stat` failure. |
+| `DOESNT_EXIST` | Returned when `OS_stat` returns `OS_ERROR` for the path of a failed read-only file open, directory open, remove or rename, and from `getPathType`. On the POSIX OSAL that also covers a path below an unsearchable directory, a path through a file, and an I/O error, where core F Prime returns `NO_PERMISSION`, `NOT_DIR` or another status. A failed open in a creating mode returns `OTHER_ERROR` instead. | The POSIX `OS_stat` returns plain `OS_ERROR` for every `stat` failure. |
 | `Os::FileSystem` working-directory calls | Return `NOT_SUPPORTED` (REQ-OSCFS-011). | OSAL has no working directory. |
 | `pend` when the caller does not hold the mutex | Never reported as `ERROR_MUTEX_NOT_HELD`. On the POSIX OSAL the release fails and `pend` returns `ERROR_OTHER` (REQ-OSCFS-048); an OSAL port whose `OS_MutSemGive` does not fail for a non-owner waits instead. | OSAL does not expose mutex ownership. |
 | `pend` with the mutex taken more than once | The POSIX OSAL mutex is recursive. `pend` releases one level, so the task waits while still holding the mutex and no other task can change the awaited state. The caller must hold the mutex exactly once. | OSAL does not expose the recursion depth. |
 | Priority inheritance across `pend` and `notify` | The OSAL condition variable's own lock has no priority inheritance, unlike OSAL mutexes. A low-priority task preempted inside `notify` can delay a higher-priority task entering or leaving `pend`. | POSIX OSAL `OS_CondVarCreate` creates its lock with default attributes. |
 | OSAL ports without condition variables | `Os_Mutex_Cfs` needs an OSAL port that implements `OS_CondVar*`: at the section 3 OSAL revision the POSIX, QNX and VxWorks RTP ports. The RTEMS and VxWorks kernel ports return `OS_ERR_NOT_IMPLEMENTED`, so every `Os::ConditionVariable`, and with it every F Prime queue, asserts at construction (REQ-OSCFS-027). Mutex and condition variable are one implementation and cannot be chosen separately. | Read from the OSAL build lists; not built for those ports. |
 | `pend` and the OSAL condition variable's own lock | An OSAL condition variable waits on a lock private to it, not on the caller's mutex. `pend` bridges the two (section 4.4). A `pend` that returns `ERROR_OTHER` may return without holding the caller's mutex. | `OS_CondVarWait` takes no mutex argument. |
-| Copies of an open `Os::File` or `Os::Directory` | Share one OSAL handle and one position; closing one copy, or letting it go out of scope, closes the handle for all. The other copies then report `NOT_OPENED` (`BAD_DESCRIPTOR` for a directory) until OSAL issues the same id again, after about 65535 further opens; from then on a stale copy acts on an unrelated file. Do not use a copy after another copy was closed. | OSAL cannot duplicate a handle, and reuses ids. |
+| Copies of an open `Os::File` | Share one OSAL handle and one position; closing one copy, or letting it go out of scope, closes the OSAL file for all. Every other copy then returns `NOT_OPENED` without calling OSAL, also after OSAL issues the same id to a later file (REQ-OSCFS-066). The check and the OSAL call are separate steps: a copy closed by one task while another task is inside a call on a second copy is not protected. `Os::Directory` cannot be copied. | OSAL cannot duplicate a handle, and reuses ids. |
 | `Os::File` read and write sizes | One call transfers at most `0x7FFFFFFE` bytes; larger sizes return `BAD_SIZE` (REQ-OSCFS-060). | OSAL returns the byte count in an `int32` and rejects sizes of `UINT32_MAX / 2` or more. |
 | Files of 2 GiB or more | `seek`, `position` and `size` are correct only below 2 GiB; beyond it they return a wrong value or an error. `seek` and `preallocate` arguments outside that range return `BAD_SIZE`. | `OS_lseek` returns the offset in an `int32`. |
 | `OPEN_APPEND` | The file is opened and positioned at its end once. A later `seek`, or another writer extending the file, means writes no longer go to the end. | OSAL has no append flag. |
-| `Os::File::preallocate` on the POSIX OSAL | May return `OP_OK` without reserving space when the device is full. | `OS_FileAllocate` at the section 3 OSAL revision treats every `posix_fallocate` result of zero or more as success. |
-| `Os::FileSystem::rename` returning `EXDEV_ERROR` | Decided by comparing the host mount points OSAL maps the two virtual mount points to (`OS_FS_GetPhysDriveName`), not devices. A rename between two mount points that fails for another reason (for example a missing destination directory) also returns `EXDEV_ERROR`; `moveFile` then tries copy and delete, which fails for the same reason. Two virtual mount points mapped to one host directory never return it. | OSAL does not report the cause of a failed rename. |
+| `Os::File::preallocate` on the POSIX OSAL | May return `OP_OK` without reserving space, for any failure of the host allocation (full device, file system without support, bad descriptor). | `OS_FileAllocate` at the section 3 OSAL revision treats every `posix_fallocate` result of zero or more as success, and that call reports failure as a positive number. |
+| `Os::FileSystem::rename` returning `EXDEV_ERROR` | Decided by comparing the host mount points OSAL maps the two virtual mount points to (`OS_FS_GetPhysDriveName`), not devices. A rename between two mount points that fails for another reason (for example a missing destination directory) also returns `EXDEV_ERROR`; `moveFile` then tries copy and delete. When the cause is on the destination side the copy fails as well; when it is on the source side (for example a source directory that cannot be written) the copy can succeed and the delete fail, leaving the file at both paths with a failure status. Two virtual mount points mapped to one host directory never return it. | OSAL does not report the cause of a failed rename. |
 | `Os::Directory::read` errors | An OSAL read error is reported as `NO_MORE_FILES`. | The POSIX OSAL returns `OS_ERROR` both at the end of the directory and on error. |
 | `Os::FileSystem::getFreeSpace` on the POSIX OSAL | Totals may differ from core F Prime where the file system's block size and fragment size differ. | OSAL reports `f_bsize`; core F Prime uses `f_frsize`. |
 | `removeDirectory` on a directory that is not empty | Returns `OTHER_ERROR`, not `NOT_EMPTY`. | The POSIX OSAL returns plain `OS_ERROR`, and `OS_stat` cannot tell whether a directory is empty. |
@@ -118,6 +118,7 @@ header at the F Prime revision of section 3.
 | REQ-OSCFS-063 | `Os::Directory::read` shall truncate an entry name to the caller's buffer and terminate it. | Unit Test |
 | REQ-OSCFS-064 | `Os::RawTime::getTimeInterval` shall return `OP_OK` with the interval truncated to whole microseconds. | Unit Test |
 | REQ-OSCFS-065 | `Os::RawTime` deserialization of a nanosecond part of one second or more shall return `Fw::FW_DESERIALIZE_FORMAT_ERROR`, keeping the previous time. | Unit Test |
+| REQ-OSCFS-066 | After an `Os::File` is closed, every copy of it shall return `NOT_OPENED` from read, write, seek, preallocate, position and size without calling OSAL, including after OSAL issues the same id to another file, and closing such a copy shall not close that other file. | Unit Test |
 
 Ids 018, 037, 054 and 058 were retired during requirements review and are not reused. Ids 060 and 061 were reused after the `Os::Memory` requirements that held them were removed before any implementation. REQ-OSCFS-039 (a file written to `/cf` appears in the cFS non-volatile directory) was retired: the reference topology has no component that writes a file, so it has no integration evidence; the path mapping is OSAL's own.
 
@@ -142,7 +143,7 @@ fails with any other status explains nothing and gives the generic error.
 | `OS_ERR_OPERATION_NOT_SUPPORTED`, `OS_ERR_NOT_IMPLEMENTED` | `NOT_SUPPORTED` |
 | `OS_ERR_OUTPUT_TOO_LARGE` | `NO_SPACE` |
 | a write call accepts zero bytes with no error | `NO_SPACE` |
-| a write to a full volume on the POSIX OSAL (a short count, then `OS_ERROR`) | `OTHER_ERROR`, with the bytes written |
+| a write to a full volume on the POSIX OSAL (`OS_ERROR`, at once or after a short count) | `OTHER_ERROR`, with the bytes written (zero when the first call fails) |
 | seek to an absolute offset, OSAL reports another position | `OTHER_ERROR` |
 | `OPEN_CREATE` with `NO_OVERWRITE`, path exists as file or directory (probe before the OSAL call) | `FILE_EXISTS` |
 | any other negative result | `OTHER_ERROR` |
@@ -197,8 +198,9 @@ fails with any other status explains nothing and gives the generic error.
 | `OPEN_APPEND` | any | no | `OP_OK` | empty, created | 0 |
 
 A directory at the path gives `FILE_EXISTS` for `OPEN_CREATE` with
-`NO_OVERWRITE` and `OTHER_ERROR` for every other mode except
-`OPEN_SYNC_WRITE`.
+`NO_OVERWRITE`, `NOT_SUPPORTED` for `OPEN_SYNC_WRITE` and `OTHER_ERROR` for the
+other creating and writing modes. `OPEN_READ` returns `OP_OK` on the POSIX
+OSAL, and every read of the handle then fails with `OTHER_ERROR`.
 
 **Table 5: OSAL objects used**
 
@@ -282,6 +284,14 @@ standalone unit-test build they compile against the stub headers in
   at least one byte. A write
   that makes no progress returns `NO_SPACE`.
 - `size` seeks to the end and restores the position.
+- A file handle holds the OSAL id and the use count of the OSAL open-file
+  table slot the id maps to (`OS_ObjectIdToArrayIndex`), read when the file is
+  opened. `close` advances the slot's count by compare-and-swap and calls
+  `OS_close` only when it did. Every other operation first compares the
+  handle's count with the slot's, so a copy of a closed handle is rejected
+  even when OSAL has issued its id again. The counts are one `U32` per
+  `OS_MAX_NUM_OPEN_FILES` slot, shared by all F Prime applications in the
+  process.
 - `rename` reports `EXDEV_ERROR` only after the OSAL rename fails with
   `OS_ERROR`, the probe finds the source (a missing source is `DOESNT_EXIST`,
   a failed probe the generic error), and `OS_FS_GetPhysDriveName` succeeds for
@@ -376,8 +386,10 @@ modeled on the POSIX OSAL (for example `OS_mkdir` succeeds on an existing
 directory, `OS_DirectoryRead` returns `OS_ERROR` at the end, a directory opens
 read-only as a file and its reads fail, a file id is allocated before the file
 is created, access modes are enforced, and a path outside `/cf` and `/ram`
-returns `OS_FS_ERR_PATH_INVALID`). It does not model the console buffer
-dropping output, or OSAL reusing the id of a closed file. Its blocking calls
+returns `OS_FS_ERR_PATH_INVALID`). A file id is the stream object type and a
+16 bit serial, issued again after the serial wraps, and maps to a table slot as
+in OSAL. It does not model the console buffer
+dropping output. Its blocking calls
 give up after 10 s, so a lost wake-up fails a test instead of hanging it, and
 the test has a CTest timeout. The real
 OSAL is exercised only by the reference deployment, whose topology uses
@@ -400,4 +412,6 @@ selects F Prime's `Os::Ut` wrappers for `Os::<Service>`.
 | Console output stops at the first null character. | `OS_printf` formats a C string; splitting at nulls and writing the rest would print text the caller's string never contained as one message. |
 | Name creation attempts are bounded by the OSAL table size plus one, not a small constant. | Two F Prime applications in one cFS process each count from zero; a constant bound would assert in the second one. |
 | `EXDEV_ERROR` needs a source the probe finds. | Ruling: generic error when the probe explains nothing. |
+| Copies of a closed `Os::File` are rejected through a use count per OSAL file slot. | F Prime's interface allows copying a file; OSAL reuses ids, so without the count a stale copy would read or write an unrelated file. Deleting the copy operations was rejected because the F Prime `Os::File` wrapper copies its implementation. |
+| `preallocate` is limited to the `int32` offset range. | Positions beyond it cannot be reported by `OS_lseek`, the limit `seek` already has. |
 | REQ-OSCFS-039 retired. | No component of the reference topology writes a file, so the requirement had no evidence; adding one is outside this change. |

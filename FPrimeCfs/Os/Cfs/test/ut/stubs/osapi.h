@@ -55,6 +55,7 @@ typedef size_t osal_blockcount_t;
 #define OS_MAX_MUTEXES 32
 #define OS_MAX_CONDVARS 8
 #define OS_MAX_COUNT_SEMAPHORES 8
+#define OS_MAX_NUM_OPEN_FILES 8
 
 /* Object ids (osapi-idmap.h) */
 static inline unsigned long OS_ObjectIdToInteger(osal_id_t object_id) {
@@ -63,6 +64,10 @@ static inline unsigned long OS_ObjectIdToInteger(osal_id_t object_id) {
 static inline osal_id_t OS_ObjectIdFromInteger(unsigned long value) {
     return (osal_id_t)value;
 }
+typedef uint32 osal_index_t;
+typedef uint32 osal_objtype_t;
+#define OS_OBJECT_TYPE_OS_STREAM 0x06
+int32 OS_ObjectIdToArrayIndex(osal_objtype_t idtype, osal_id_t object_id, osal_index_t* ArrayIndex);
 
 /* Clock (osapi-clock.h): ticks of 100 ns */
 typedef struct {

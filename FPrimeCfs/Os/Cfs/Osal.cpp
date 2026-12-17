@@ -13,6 +13,8 @@ namespace Os {
 namespace Cfs {
 
 static std::atomic<U32> s_name_counter(0);
+//! Use count of each OSAL open-file table slot
+static std::atomic<U32> s_file_slot_use[OS_MAX_NUM_OPEN_FILES];
 
 static_assert(sizeof(osal_id_t) <= sizeof(U32), "OSAL object ids are stored as U32");
 static_assert(OS_MAX_API_NAME >= 15, "OSAL object names must hold a 6 character prefix and 8 hex digits");
@@ -37,6 +39,28 @@ void makeObjectName(const char* prefix, char* name) {
     const U32 count = s_name_counter.fetch_add(1);
     const Fw::FormatStatus status = Fw::stringFormat(name, OS_MAX_API_NAME, "%s%08" PRIX32, prefix, count);
     FW_ASSERT(status == Fw::FormatStatus::SUCCESS, static_cast<FwAssertArgType>(status));
+}
+
+//! \brief use count of the slot a file id maps to, or nullptr
+static std::atomic<U32>* findFileSlot(U32 id) {
+    osal_index_t index = 0;
+    const int32 status = OS_ObjectIdToArrayIndex(OS_OBJECT_TYPE_OS_STREAM, OS_ObjectIdFromInteger(id), &index);
+    if ((status != OS_SUCCESS) || (index >= OS_MAX_NUM_OPEN_FILES)) {
+        return nullptr;
+    }
+    return &s_file_slot_use[index];
+}
+
+bool fileSlotUse(U32 id, U32& use) {
+    const std::atomic<U32>* const slot = findFileSlot(id);
+    use = (slot != nullptr) ? slot->load() : 0;
+    return slot != nullptr;
+}
+
+bool retireFileSlot(U32 id, U32 use) {
+    std::atomic<U32>* const slot = findFileSlot(id);
+    U32 expected = use;
+    return (slot != nullptr) && slot->compare_exchange_strong(expected, use + 1);
 }
 
 }  // namespace Cfs

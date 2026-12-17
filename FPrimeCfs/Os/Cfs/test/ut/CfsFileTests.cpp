@@ -9,6 +9,7 @@
 #include "FPrimeCfs/Os/Cfs/File.hpp"
 
 using Os::Cfs::File::CfsFile;
+using Os::Cfs::File::CfsFileHandle;
 using Status = Os::FileInterface::Status;
 using Mode = Os::FileInterface::Mode;
 using Overwrite = Os::FileInterface::OverwriteType;
@@ -33,6 +34,22 @@ class CfsFileTest : public CfsOsalTest {
     Status writeText(const char* text) {
         FwSizeType size = std::strlen(text);
         return this->m_file.write(reinterpret_cast<const U8*>(text), size, Wait::WAIT);
+    }
+    // Every operation of a handle whose OSAL file a copy closed reports NOT_OPENED without an OSAL call
+    static void expectStale(CfsFile& file) {
+        const unsigned int calls = OsalStub::totalCalls();
+        FwSizeType result = 999;
+        EXPECT_EQ(file.position(result), Status::NOT_OPENED);
+        EXPECT_EQ(result, 0u);
+        EXPECT_EQ(file.size(result), Status::NOT_OPENED);
+        EXPECT_EQ(file.seek(0, Seek::ABSOLUTE), Status::NOT_OPENED);
+        EXPECT_EQ(file.preallocate(0, 1), Status::NOT_OPENED);
+        U8 buffer[4] = {0, 0, 0, 0};
+        FwSizeType size = sizeof(buffer);
+        EXPECT_EQ(file.read(buffer, size, Wait::WAIT), Status::NOT_OPENED);
+        size = sizeof(buffer);
+        EXPECT_EQ(file.write(buffer, size, Wait::WAIT), Status::NOT_OPENED);
+        EXPECT_EQ(OsalStub::totalCalls(), calls);
     }
     CfsFile m_file;
 };
@@ -431,14 +448,16 @@ TEST_F(CfsFileTest, Preallocate) {
 // REQ-OSCFS-004, 007: preallocate failures
 TEST_F(CfsFileTest, PreallocateFails) {
     ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_CREATE, Overwrite::OVERWRITE), Status::OP_OK);
-    const FwSizeType max_offset = static_cast<FwSizeType>(std::numeric_limits<osal_offset_t>::max());
+    // the range must end within the int32 offsets OS_lseek reports
+    const FwSizeType max_offset = static_cast<FwSizeType>(std::numeric_limits<int32>::max());
     EXPECT_EQ(m_file.preallocate(max_offset, 1), Status::BAD_SIZE);
     EXPECT_EQ(m_file.preallocate(1, max_offset), Status::BAD_SIZE);
-    if (max_offset < std::numeric_limits<FwSizeType>::max()) {
-        EXPECT_EQ(m_file.preallocate(max_offset + 1, 0), Status::BAD_SIZE);
-        EXPECT_EQ(m_file.preallocate(0, max_offset + 1), Status::BAD_SIZE);
-    }
+    EXPECT_EQ(m_file.preallocate(max_offset + 1, 0), Status::BAD_SIZE);
+    EXPECT_EQ(m_file.preallocate(0, max_offset + 1), Status::BAD_SIZE);
+    EXPECT_EQ(m_file.preallocate(std::numeric_limits<FwSizeType>::max(), 1), Status::BAD_SIZE);
     EXPECT_EQ(OsalStub::calls(OsalStub::FILE_ALLOCATE), 0u);
+    EXPECT_EQ(m_file.preallocate(max_offset - 1, 1), Status::OP_OK);
+    EXPECT_EQ(OsalStub::calls(OsalStub::FILE_ALLOCATE), 1u);
     OsalStub::inject(OsalStub::FILE_ALLOCATE, OS_ERR_OPERATION_NOT_SUPPORTED);
     EXPECT_EQ(m_file.preallocate(0, 10), Status::NOT_SUPPORTED);
     OsalStub::inject(OsalStub::FILE_ALLOCATE, OS_ERR_NOT_IMPLEMENTED);
@@ -483,13 +502,53 @@ TEST_F(CfsFileTest, CopySharesHandle) {
         EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 1u);
         copy.close();
     }
-    // the other copy still records the file as open, and OSAL rejects its id
     EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 0u);
-    FwSizeType result = 0;
-    EXPECT_EQ(m_file.position(result), Status::NOT_OPENED);
-    U8 buffer[4];
-    FwSizeType size = sizeof(buffer);
-    EXPECT_EQ(m_file.read(buffer, size, Wait::WAIT), Status::NOT_OPENED);
+    expectStale(m_file);
+}
+
+// REQ-OSCFS-066: a copy closed through another copy stays closed when OSAL issues its id again
+TEST_F(CfsFileTest, StaleCopyAfterIdReuse) {
+    OsalStub::addFile("/cf/a.txt", "0123456789");
+    OsalStub::addFile("/cf/b.txt", "abcdefghij");
+    ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_WRITE, Overwrite::OVERWRITE), Status::OP_OK);
+    const U32 stale_id = static_cast<CfsFileHandle*>(m_file.getHandle())->m_id;
+    CfsFile copy(m_file);
+    copy.close();
+    // OSAL issues an id again once the 16 bit serial of the object type wraps
+    CfsFile other;
+    bool reused = false;
+    for (U32 i = 0; (i < 0x10000) && not reused; i++) {
+        ASSERT_EQ(other.open("/cf/b.txt", Mode::OPEN_WRITE, Overwrite::OVERWRITE), Status::OP_OK);
+        reused = static_cast<CfsFileHandle*>(other.getHandle())->m_id == stale_id;
+        if (not reused) {
+            other.close();
+        }
+    }
+    ASSERT_TRUE(reused);
+    expectStale(m_file);
+    // closing the stale copy leaves the unrelated file open and untouched
+    m_file.close();
+    EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 1u);
+    FwSizeType size = 3;
+    EXPECT_EQ(other.write(reinterpret_cast<const U8*>("xyz"), size, Wait::WAIT), Status::OP_OK);
+    EXPECT_EQ(OsalStub::fileContent("/cf/b.txt"), "xyzdefghij");
+    EXPECT_EQ(OsalStub::fileContent("/cf/a.txt"), "0123456789");
+    other.close();
+    EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 0u);
+}
+
+// REQ-OSCFS-066: closing twice, or closing a copy after the original, closes the OSAL file once
+TEST_F(CfsFileTest, CloseOncePerOpen) {
+    OsalStub::addFile("/cf/a.txt", "0123456789");
+    ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OP_OK);
+    CfsFile copy(m_file);
+    m_file.close();
+    copy.close();
+    copy.close();
+    EXPECT_EQ(OsalStub::calls(OsalStub::CLOSE), 1u);
+    // a reopened handle is current again
+    ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OP_OK);
+    EXPECT_EQ(readAll(), "0123456789");
 }
 
 }  // namespace

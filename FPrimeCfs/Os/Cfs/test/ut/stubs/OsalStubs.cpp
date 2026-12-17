@@ -60,6 +60,7 @@ struct Fake {
     std::set<std::string> liveNames[OsalStub::NUM_OBJECT_TYPES];
     std::map<uint32, std::string> idNames[OsalStub::NUM_OBJECT_TYPES];
     uint32 nextId;
+    uint32 lastFileSerial;
     size_t maxTransfer;
     size_t capacity;
     std::map<std::string, Node> nodes;
@@ -169,7 +170,24 @@ int32 createObject(Fake& f, OsalStub::ObjectType type, const char* name, uint32&
     if (f.idNames[type].size() >= f.limits[type]) {
         return OS_ERR_NO_FREE_IDS;
     }
-    id = f.nextId++;
+    if (type == OsalStub::FILE_OBJECT) {
+        // As OSAL: the id is the object type and a 16 bit serial; the serial selects the table slot
+        std::set<uint32> used;
+        for (const auto& live : f.idNames[type]) {
+            used.insert((live.first & 0xFFFF) % OS_MAX_NUM_OPEN_FILES);
+        }
+        if (used.size() >= OS_MAX_NUM_OPEN_FILES) {
+            return OS_ERR_NO_FREE_IDS;
+        }
+        uint32 serial = f.lastFileSerial;
+        do {
+            serial = (serial + 1) & 0xFFFF;
+        } while ((serial == 0) || (used.count(serial % OS_MAX_NUM_OPEN_FILES) != 0));
+        f.lastFileSerial = serial;
+        id = (static_cast<uint32>(OS_OBJECT_TYPE_OS_STREAM) << 16) | serial;
+    } else {
+        id = f.nextId++;
+    }
     const std::string stored = (name != nullptr) ? name : "";
     f.idNames[type][id] = stored;
     if (name != nullptr) {
@@ -216,6 +234,7 @@ void reset() {
     }
     f.initialized = true;
     f.nextId = 0x10001;
+    f.lastFileSerial = 0;
     f.maxTransfer = 0;
     f.capacity = static_cast<size_t>(-1);
     f.nodes.clear();
@@ -443,6 +462,14 @@ int32 OS_OpenCreate(osal_id_t* filedes, const char* path, int32 flags, int32 acc
     }
     f.files[id] = OpenFile{path, 0, access_mode};
     *filedes = id;
+    return OS_SUCCESS;
+}
+
+int32 OS_ObjectIdToArrayIndex(osal_objtype_t idtype, osal_id_t object_id, osal_index_t* ArrayIndex) {
+    if ((idtype != OS_OBJECT_TYPE_OS_STREAM) || ((object_id >> 16) != idtype)) {
+        return OS_ERR_INVALID_ID;
+    }
+    *ArrayIndex = (object_id & 0xFFFF) % OS_MAX_NUM_OPEN_FILES;
     return OS_SUCCESS;
 }
 

@@ -50,6 +50,12 @@ static CfsFile::Status map_status(int32 status) {
     return mapped;
 }
 
+//! \brief true while the handle names the OSAL file it opened: no copy of it was closed
+static bool is_current(const CfsFileHandle& handle) {
+    U32 use = 0;
+    return handle.m_open && fileSlotUse(handle.m_id, use) && (use == handle.m_use);
+}
+
 CfsFile::Status CfsFile::open(const char* path, Mode mode, OverwriteType overwrite) {
     FW_ASSERT(path != nullptr);
     int32 flags = OS_FILE_FLAG_NONE;
@@ -91,6 +97,8 @@ CfsFile::Status CfsFile::open(const char* path, Mode mode, OverwriteType overwri
         return map_status(open_status);
     }
     this->m_handle.m_id = static_cast<U32>(OS_ObjectIdToInteger(id));
+    const bool has_slot = fileSlotUse(this->m_handle.m_id, this->m_handle.m_use);
+    FW_ASSERT(has_slot, static_cast<FwAssertArgType>(this->m_handle.m_id));
     this->m_handle.m_open = true;
     if (mode == OPEN_APPEND) {
         const int32 seek_status = OS_lseek(id, 0, OS_SEEK_END);
@@ -104,7 +112,10 @@ CfsFile::Status CfsFile::open(const char* path, Mode mode, OverwriteType overwri
 
 void CfsFile::close() {
     if (this->m_handle.m_open) {
-        (void)OS_close(OS_ObjectIdFromInteger(this->m_handle.m_id));
+        // A copy of this handle may have closed the OSAL file already
+        if (retireFileSlot(this->m_handle.m_id, this->m_handle.m_use)) {
+            (void)OS_close(OS_ObjectIdFromInteger(this->m_handle.m_id));
+        }
         this->m_handle.m_open = false;
         this->m_handle.m_id = 0;
     }
@@ -135,6 +146,9 @@ CfsFile::Status CfsFile::size(FwSizeType& size_result) {
 
 CfsFile::Status CfsFile::position(FwSizeType& position_result) {
     position_result = 0;
+    if (not is_current(this->m_handle)) {
+        return Status::NOT_OPENED;
+    }
     const int32 actual = OS_lseek(OS_ObjectIdFromInteger(this->m_handle.m_id), 0, OS_SEEK_CUR);
     if (actual < 0) {
         return map_status(actual);
@@ -144,9 +158,12 @@ CfsFile::Status CfsFile::position(FwSizeType& position_result) {
 }
 
 CfsFile::Status CfsFile::preallocate(FwSizeType offset, FwSizeType length) {
-    const FwSizeType max_offset = static_cast<FwSizeType>(std::numeric_limits<osal_offset_t>::max());
-    if ((offset > max_offset) || (length > max_offset) || ((max_offset - length) < offset)) {
+    // The range must end within the offsets OS_lseek can report
+    if ((offset > MAX_OFFSET) || (length > MAX_OFFSET) || ((MAX_OFFSET - length) < offset)) {
         return Status::BAD_SIZE;
+    }
+    if (not is_current(this->m_handle)) {
+        return Status::NOT_OPENED;
     }
     const int32 status = OS_FileAllocate(OS_ObjectIdFromInteger(this->m_handle.m_id),
                                          static_cast<osal_offset_t>(offset), static_cast<osal_offset_t>(length));
@@ -158,6 +175,9 @@ CfsFile::Status CfsFile::seek(FwSignedSizeType offset, SeekType seekType) {
     if ((offset > static_cast<FwSignedSizeType>(MAX_OFFSET)) ||
         (offset < static_cast<FwSignedSizeType>(std::numeric_limits<int32>::min()))) {
         return Status::BAD_SIZE;
+    }
+    if (not is_current(this->m_handle)) {
+        return Status::NOT_OPENED;
     }
     const int32 actual = OS_lseek(OS_ObjectIdFromInteger(this->m_handle.m_id), static_cast<osal_offset_t>(offset),
                                   (seekType == SeekType::ABSOLUTE) ? OS_SEEK_SET : OS_SEEK_CUR);
@@ -178,6 +198,9 @@ CfsFile::Status CfsFile::read(U8* buffer, FwSizeType& size, WaitType wait) {
     FW_ASSERT(buffer != nullptr);
     if (size > MAX_TRANSFER) {
         return Status::BAD_SIZE;
+    }
+    if (not is_current(this->m_handle)) {
+        return Status::NOT_OPENED;
     }
     const osal_id_t id = OS_ObjectIdFromInteger(this->m_handle.m_id);
     Status status = Status::OP_OK;
@@ -206,6 +229,9 @@ CfsFile::Status CfsFile::write(const U8* buffer, FwSizeType& size, WaitType wait
     (void)wait;
     if (size > MAX_TRANSFER) {
         return Status::BAD_SIZE;
+    }
+    if (not is_current(this->m_handle)) {
+        return Status::NOT_OPENED;
     }
     const osal_id_t id = OS_ObjectIdFromInteger(this->m_handle.m_id);
     Status status = Status::OP_OK;

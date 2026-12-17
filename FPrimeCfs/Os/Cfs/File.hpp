@@ -14,7 +14,8 @@ namespace File {
 //! \brief handle of an OSAL file
 struct CfsFileHandle : public FileHandle {
     U32 m_id = 0;         //!< OSAL object id of the open file, as an integer
-    bool m_open = false;  //!< true while m_id names an open OSAL file
+    U32 m_use = 0;        //!< use count of the OSAL table slot when the file was opened
+    bool m_open = false;  //!< true until this handle is closed
 };
 
 //! \brief Os::File implemented on OSAL files (OS_OpenCreate, OS_read, ...)
@@ -26,10 +27,10 @@ class CfsFile : public FileInterface {
     //! \brief constructor
     CfsFile() = default;
 
-    //! \brief copy constructor: the copy refers to the same OSAL file
+    //! \brief copy constructor: the copy refers to the same OSAL file until either is closed
     CfsFile(const CfsFile& other) = default;
 
-    //! \brief assignment operator: the copy refers to the same OSAL file
+    //! \brief assignment operator: the copy refers to the same OSAL file until either is closed
     CfsFile& operator=(const CfsFile& other) = default;
 
     //! \brief destructor
@@ -63,7 +64,7 @@ class CfsFile : public FileInterface {
     //! \brief reserve `length` bytes at `offset` through OS_FileAllocate
     //! \param offset: start of the range
     //! \param length: length of the range
-    //! \return status of the operation; BAD_SIZE when the range exceeds the OSAL offset type
+    //! \return status of the operation; BAD_SIZE when the range exceeds 32 bits
     Status preallocate(FwSizeType offset, FwSizeType length) override;
 
     //! \brief move the position
