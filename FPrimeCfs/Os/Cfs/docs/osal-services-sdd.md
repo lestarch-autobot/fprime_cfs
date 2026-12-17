@@ -118,7 +118,7 @@ header at the F Prime revision of section 3.
 | REQ-OSCFS-063 | `Os::Directory::read` shall truncate an entry name to the caller's buffer and terminate it. | Unit Test |
 | REQ-OSCFS-064 | `Os::RawTime::getTimeInterval` shall return `OP_OK` with the interval truncated to whole microseconds. | Unit Test |
 | REQ-OSCFS-065 | `Os::RawTime` deserialization of a nanosecond part of one second or more shall return `Fw::FW_DESERIALIZE_FORMAT_ERROR`, keeping the previous time. | Unit Test |
-| REQ-OSCFS-066 | After an `Os::File` is closed, every copy of it shall return `NOT_OPENED` from read, write, seek, preallocate, position and size without an OSAL file call, including after OSAL issues the same id to another file, and closing such a copy shall not close that other file. The same shall hold for a handle whose OSAL file was closed outside `Os::File`, once another `Os::File` occupies its OSAL table slot. | Unit Test |
+| REQ-OSCFS-066 | After an `Os::File` is closed, every copy of it shall return `NOT_OPENED` from read, write, seek, preallocate, position and size without an OSAL file call, including after OSAL issues the same id to another file, and closing such a copy shall not close that other file. `NOT_OPENED` takes precedence over the `BAD_SIZE` of REQ-OSCFS-060. The same shall hold for a handle whose OSAL file was closed outside `Os::File`, once another `Os::File` occupies its OSAL table slot. | Unit Test |
 
 Ids 018, 037, 054 and 058 were retired during requirements review and are not reused. Ids 060 and 061 were reused after the `Os::Memory` requirements that held them were removed before any implementation. REQ-OSCFS-039 (a file written to `/cf` appears in the cFS non-volatile directory) was retired: the reference topology has no component that writes a file, so it has no integration evidence; the path mapping is OSAL's own.
 
@@ -377,11 +377,17 @@ the other applications use.
 The reference deployment (`fprime_cfs_reference`), with every implementation
 of section 4.1 selected, uses 44 OSAL mutexes (27 created by F Prime, 17 by
 cFE and the other applications), 12 condition variables (all F Prime: 6
-queues) and no F Prime counting semaphore, measured on a running system. With
+queues) and no F Prime counting semaphore. These counts were read from the
+OSAL object tables of a running reference deployment, where F Prime objects
+are the ones named `FpMut_`, `FpCnd_` and `FpSem_`. With
 the OSAL defaults of 20 mutexes and 4 condition variables it asserts while
 loading the application. A deployment that selects `Os_Mutex_Cfs` must
 therefore set `OSAL_CONFIG_MAX_MUTEXES` and `OSAL_CONFIG_MAX_CONDVARS` in its
-`default_osconfig.cmake`; the companion reference change sets 128 and 64.
+`default_osconfig.cmake`. The reference needs two companion changes, neither
+of which is in this repository: `fprime_cfs_reference` sets the limits to 128
+and 64 in `fprime_cfs_reference_defs/default_osconfig.cmake`, and `fprime_app`
+chooses the implementations in `fprime_config/config/CMakeLists.txt`.
+REQ-OSCFS-038 is verified with both applied.
 
 ### 4.7 Unit testing
 
