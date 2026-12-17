@@ -44,12 +44,13 @@ typedef int32 CFE_Status_t;
 #define CFE_TBL_INFO_RECOVERED_TBL ((CFE_Status_t)0x4c000027)
 
 /* Configuration limits (values of the cFS reference configuration) */
-#define CFE_PLATFORM_TBL_MAX_SNGL_TABLE_SIZE (16384)
+#define CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE (16384)
 #define CFE_MISSION_TBL_MAX_NAME_LENGTH (16)
 #define OS_MAX_PATH_LEN (64)
 
 /* Table options */
-#define CFE_TBL_OPT_DEFAULT (0x0000)
+#define CFE_TBL_OPT_DBL_BUFFER (0x0001)
+#define CFE_TBL_OPT_LOAD_DUMP (0x0000)
 #define CFE_TBL_OPT_CRITICAL (0x0008)
 
 typedef int16 CFE_TBL_Handle_t;

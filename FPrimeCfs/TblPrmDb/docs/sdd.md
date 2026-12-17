@@ -37,7 +37,7 @@ holds the back-up copy. The component has no commands of its own: it removes `PR
 | REQ-TblPrmDb-021 | The component shall return whole prior or new values for gets concurrent with table changes. | Unit Test |
 | REQ-TblPrmDb-022 | The component shall count each Table 2 event that can occur more than once per start in that event's own telemetry channel. | Unit Test |
 | REQ-TblPrmDb-023 | The component shall return each health ping with the key it received. | Unit Test |
-| REQ-TblPrmDb-024 | The component build shall fail when the configured table exceeds the cFE single-buffer table size limit. | Inspection |
+| REQ-TblPrmDb-024 | The component build shall fail when the configured table exceeds the cFE double-buffered table size limit. | Inspection |
 | REQ-TblPrmDb-025 | The component shall load an empty table when `TABLE_FILE` cannot be loaded. | Unit Test |
 | REQ-TblPrmDb-026 | The component shall report the table state (not registered, not loaded, or the source of the served table) in telemetry on each change. | Unit Test |
 | REQ-TblPrmDb-027 | The component shall emit `TableLoaded` carrying the source of the table loaded during initialization. | Unit Test |
@@ -144,13 +144,13 @@ constant TBL_PRM_DB_SLOT_CAPACITY = 25
 constant TBL_PRM_DB_SLOT_VALUE_SIZE = FW_PARAM_BUFFER_MAX_SIZE
 ```
 
-`static_assert`s fail the build when `sizeof(TblPrmDbTable)` exceeds `CFE_PLATFORM_TBL_MAX_SNGL_TABLE_SIZE` (from `cfe_platform_cfg.h`, on the application include path), `SLOT_CAPACITY` is 0, `SLOT_VALUE_SIZE` is 0 or exceeds `FW_PARAM_BUFFER_MAX_SIZE`, the table name exceeds `CFE_MISSION_TBL_MAX_NAME_LENGTH - 1` characters, or the file path exceeds `OS_MAX_PATH_LEN - 1` characters.
+`static_assert`s fail the build when `sizeof(TblPrmDbTable)` exceeds `CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE` (from `cfe_platform_cfg.h`, on the application include path), `SLOT_CAPACITY` is 0, `SLOT_VALUE_SIZE` is 0 or exceeds `FW_PARAM_BUFFER_MAX_SIZE`, the table name exceeds `CFE_MISSION_TBL_MAX_NAME_LENGTH - 1` characters, or the file path exceeds `OS_MAX_PATH_LEN - 1` characters.
 
 | Quantity at the defaults | Bytes |
 |---|---|
 | Slot: `id` 4, `size` 4, `value` 506, pad 2 | 516 |
 | Table: four `U32` fields and 25 slots | 12,916 |
-| `CFE_PLATFORM_TBL_MAX_SNGL_TABLE_SIZE` in the reference configuration | 16,384 |
+| `CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE` in the reference configuration | 16,384 |
 
 The table also takes that many bytes of the Critical Data Store. At the default value size 31 slots fit; lower `SLOT_VALUE_SIZE` to hold more parameters. An application holds one `TblPrmDb` instance: the table name and file are per build, not per instance.
 
@@ -283,10 +283,12 @@ sequenceDiagram
 | A component's `PRM_SAVE` writes the value the component holds. | Between an activation and the application restart, a `PRM_SAVE` replaces the uploaded value of that parameter with the old one, in the table and its Critical Data Store copy. |
 | An activation replaces the whole active table. | A `setPrm` made between the ground LOAD and ACTIVATE is lost at the activation. |
 | Table Services copies a TBL dump of this table in its own task when the DUMP command arrives, without the component lock; only a dump-only table, which takes no loads, waits for the owner's tick. | A dump taken while a set is being stored can hold a half-written slot, which no Table 1 rule detects. Dump while no parameter save is in progress. |
-| `setPrm` reaches the Critical Data Store, not `TABLE_FILE`. | Set values survive a processor reset; they survive a power-on reset only after the table is dumped to the path `TABLE_FILE`. |
+| In the reference system, cFE 7.0.1 Table Services did not dump this table when it was registered single-buffered: no dump file, or a header-only file, was written. | The component registers its table double-buffered, which dumps correctly. Table Services holds two buffers of the table size. |
+| cFE 7.0.1 Table Services leaves the reserved and offset fields of the table header uninitialized in a dump file (`CFE_TBL_WriteSnapshotToFile` clears only part of the combined header). | A dump file is rejected when loaded (`CFE_TBL_ERR_PARTIAL_LOAD` or `CFE_TBL_ERR_FILE_TOO_LARGE`), and the component then starts with the empty table. Before a dump is stored as `TABLE_FILE`, the ground sets those two 4-byte fields, which follow the 64-byte cFE file header, to zero. |
+| `setPrm` reaches the Critical Data Store, not `TABLE_FILE`. | Set values survive a processor reset; they survive a power-on reset only after the table is dumped to the path `TABLE_FILE` and the dump header is corrected as the next row describes. |
 | Each stored set recomputes the table CRC and rewrites the whole Critical Data Store copy in the component's task. | The time to serve a set grows with the table size; queued sets, ticks and pings wait behind it, and `setPrm` callers do not. |
-| A tick runs a pending validation or activation in the component's task. | Validation time grows with the square of `SLOT_CAPACITY` and an activation copies the whole table; queued sets and pings wait behind it. Size the rate group and the queue for the configured capacity. |
-| `getPrm` waits for the component lock. | A caller waits at most for one slot write or one activation (release, whole-table copy, Critical Data Store rewrite, obtain), not for the CRC and Critical Data Store rewrite of a set, or a validation. |
+| A tick runs a pending validation or activation in the component's task. | Validation time grows with the square of `SLOT_CAPACITY` and an activation switches to the loaded buffer and rewrites the whole Critical Data Store copy; queued sets and pings wait behind it. Size the rate group and the queue for the configured capacity. |
+| `getPrm` waits for the component lock. | A caller waits at most for one slot write or one activation (release, buffer switch, Critical Data Store rewrite, obtain), not for the CRC and Critical Data Store rewrite of a set, or a validation. |
 | A `setPrm` that finds the queue full asserts, as in `Svc::PrmDb`; a dropped `run` tick defers pending Table Services work to the next tick, and a dropped ping is seen by the health component. | Size the queue for the largest burst of parameter saves at the configured table size. |
 | A set is stored after the saving command completes, when the component's task reaches it, and a stored set emits no event. | A set is in the table and its Critical Data Store copy once the queue has drained; with no warning event, allow one rate-group period after the last `PRM_SAVE` before a dump or a commanded reset. |
 | REQ-TblPrmDb-021 is verified by a threaded unit test, not a system test. | A deployment calls `getPrm` only during start-up, before any set can arrive, so a running system cannot place a get beside a set or an activation. |

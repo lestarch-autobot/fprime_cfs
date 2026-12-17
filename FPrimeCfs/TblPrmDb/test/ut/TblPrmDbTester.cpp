@@ -194,7 +194,7 @@ void TblPrmDbTester::testSetupRegistersCritical() {
     ASSERT_EQ(stub.registerCount, 1U);
     ASSERT_STREQ(stub.registeredName, TBL_PRM_DB_TABLE_NAME);
     ASSERT_EQ(stub.registeredSize, sizeof(TblPrmDbTable));
-    ASSERT_EQ(stub.registeredOptions, CFE_TBL_OPT_DEFAULT | CFE_TBL_OPT_CRITICAL);
+    ASSERT_EQ(stub.registeredOptions, CFE_TBL_OPT_DBL_BUFFER | CFE_TBL_OPT_LOAD_DUMP | CFE_TBL_OPT_CRITICAL);
     ASSERT_EQ(stub.validationFunction, &TblPrmDb::validateTable);
     ASSERT_EQ(this->component.m_handle, CfeTblStub::HANDLE);
     ASSERT_EQ(stub.badHandleCount, 0U);

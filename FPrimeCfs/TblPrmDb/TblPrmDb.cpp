@@ -16,8 +16,8 @@ namespace FPrimeCfs {
 using TblPrmDbLayout::SLOT_CAPACITY;
 using TblPrmDbLayout::SLOT_VALUE_SIZE;
 
-static_assert(sizeof(TblPrmDbTable) <= CFE_PLATFORM_TBL_MAX_SNGL_TABLE_SIZE,
-              "The parameter table exceeds CFE_PLATFORM_TBL_MAX_SNGL_TABLE_SIZE: lower "
+static_assert(sizeof(TblPrmDbTable) <= CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE,
+              "The parameter table exceeds CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE: lower "
               "TBL_PRM_DB_SLOT_CAPACITY or "
               "TBL_PRM_DB_SLOT_VALUE_SIZE");
 static_assert(sizeof(CFE_Status_t) == sizeof(I32), "CFE_Status_t must be reportable as I32");
@@ -44,7 +44,7 @@ void TblPrmDb::setup() {
 
     const CFE_Status_t registerStatus =
         CFE_TBL_Register(&this->m_handle, TBL_PRM_DB_TABLE_NAME, sizeof(TblPrmDbTable),
-                         CFE_TBL_OPT_DEFAULT | CFE_TBL_OPT_CRITICAL, &TblPrmDb::validateTable);
+                         CFE_TBL_OPT_DBL_BUFFER | CFE_TBL_OPT_LOAD_DUMP | CFE_TBL_OPT_CRITICAL, &TblPrmDb::validateTable);
     if (registerStatus < CFE_SUCCESS) {
         this->reportError(TblPrmDb_TableCall::REGISTER, registerStatus);
         this->updateState();
