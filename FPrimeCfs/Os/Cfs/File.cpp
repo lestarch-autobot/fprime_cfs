@@ -13,8 +13,8 @@ namespace File {
 
 //! Largest offset OS_lseek can report
 static constexpr FwSizeType MAX_OFFSET = static_cast<FwSizeType>(std::numeric_limits<int32>::max());
-//! Largest size passed to one OS_read or OS_write, whose result is an int32 byte count
-static constexpr FwSizeType MAX_TRANSFER = static_cast<FwSizeType>(std::numeric_limits<int32>::max());
+//! Largest size one OS_read or OS_write accepts: OSAL requires a size below UINT32_MAX / 2
+static constexpr FwSizeType MAX_TRANSFER = static_cast<FwSizeType>(std::numeric_limits<int32>::max()) - 1;
 
 //! \brief map a failed OSAL file call to an Os::File status (SDD Table 1, rows without a probe)
 static CfsFile::Status map_status(int32 status) {

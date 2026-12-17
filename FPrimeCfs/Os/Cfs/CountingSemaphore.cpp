@@ -25,7 +25,8 @@ static CfsCountingSemaphore::Status map_status(int32 status) {
 CfsCountingSemaphore::CfsCountingSemaphore(U32 initial_count) {
     osal_id_t id = OS_ObjectIdFromInteger(0);
     int32 status = OS_ERR_NAME_TAKEN;
-    for (U32 attempt = 0; (attempt < CREATE_NAME_ATTEMPTS) && (status == OS_ERR_NAME_TAKEN); attempt++) {
+    for (U32 attempt = 0; (attempt < createNameAttempts(OS_MAX_COUNT_SEMAPHORES)) && (status == OS_ERR_NAME_TAKEN);
+         attempt++) {
         char name[OS_MAX_API_NAME];
         makeObjectName("FpSem_", name);
         status = OS_CountSemCreate(&id, name, initial_count, 0);

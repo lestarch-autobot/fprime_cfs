@@ -14,6 +14,7 @@ namespace Cfs {
 
 static std::atomic<U32> s_name_counter(0);
 
+static_assert(sizeof(osal_id_t) <= sizeof(U32), "OSAL object ids are stored as U32");
 static_assert(OS_MAX_API_NAME >= 15, "OSAL object names must hold a 6 character prefix and 8 hex digits");
 
 PathProbe probePath(const char* path) {

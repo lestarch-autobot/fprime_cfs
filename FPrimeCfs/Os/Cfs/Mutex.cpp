@@ -13,7 +13,7 @@ namespace Mutex {
 CfsMutex::CfsMutex() {
     osal_id_t id = OS_ObjectIdFromInteger(0);
     int32 status = OS_ERR_NAME_TAKEN;
-    for (U32 attempt = 0; (attempt < CREATE_NAME_ATTEMPTS) && (status == OS_ERR_NAME_TAKEN); attempt++) {
+    for (U32 attempt = 0; (attempt < createNameAttempts(OS_MAX_MUTEXES)) && (status == OS_ERR_NAME_TAKEN); attempt++) {
         char name[OS_MAX_API_NAME];
         makeObjectName("FpMut_", name);
         status = OS_MutSemCreate(&id, name, 0);

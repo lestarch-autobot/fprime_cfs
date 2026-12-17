@@ -77,7 +77,7 @@ Fw::SerializeStatus CfsRawTime::deserializeFrom(Fw::SerialBufferBase& buffer, Fw
     U32 seconds = 0;
     U32 nanoseconds = 0;
     // Checked first so a short buffer is reported the same way whatever its length
-    if (buffer.getDeserializeSizeLeft() < SERIALIZED_SIZE) {
+    if (buffer.getDeserializeSizeLeft() < (2 * sizeof(U32))) {
         return Fw::SerializeStatus::FW_DESERIALIZE_BUFFER_EMPTY;
     }
     Fw::SerializeStatus status = buffer.deserializeTo(seconds, mode);

@@ -132,9 +132,16 @@ TEST_F(CfsFileTest, OpenSyncWriteNotSupported) {
 TEST_F(CfsFileTest, OpenErrorProbe) {
     // creating mode, path missing (parent directory missing): generic error
     EXPECT_EQ(m_file.open("/cf/nodir/a.txt", Mode::OPEN_WRITE, Overwrite::OVERWRITE), Status::OTHER_ERROR);
-    // path exists: the probe does not explain the failure
+    // path exists (a directory opened for writing): the probe does not explain the failure
     OsalStub::addDirectory("/cf/dir");
-    EXPECT_EQ(m_file.open("/cf/dir", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OTHER_ERROR);
+    EXPECT_EQ(m_file.open("/cf/dir", Mode::OPEN_WRITE, Overwrite::OVERWRITE), Status::OTHER_ERROR);
+    EXPECT_EQ(m_file.open("/cf/dir", Mode::OPEN_APPEND, Overwrite::OVERWRITE), Status::OTHER_ERROR);
+    EXPECT_EQ(m_file.open("/cf/dir", Mode::OPEN_CREATE, Overwrite::OVERWRITE), Status::OTHER_ERROR);
+    EXPECT_TRUE(OsalStub::isDirectory("/cf/dir"));
+    EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 0u);
+    // a path under no OSAL volume is rejected by OSAL itself
+    EXPECT_EQ(m_file.open("/nomount/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::INVALID_ARGUMENT);
+    EXPECT_EQ(m_file.open("/nomount/a.txt", Mode::OPEN_CREATE, Overwrite::NO_OVERWRITE), Status::INVALID_ARGUMENT);
     OsalStub::addFile("/cf/a.txt", "x");
     OsalStub::inject(OsalStub::OPEN_CREATE, OS_ERROR);
     EXPECT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OTHER_ERROR);
@@ -142,6 +149,37 @@ TEST_F(CfsFileTest, OpenErrorProbe) {
     OsalStub::inject(OsalStub::OPEN_CREATE, OS_ERROR);
     OsalStub::inject(OsalStub::STAT, OS_FS_ERR_PATH_INVALID);
     EXPECT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OTHER_ERROR);
+}
+
+// Table 4: as on the POSIX OSAL, a directory opens for reading and its reads fail
+TEST_F(CfsFileTest, OpenReadDirectory) {
+    OsalStub::addDirectory("/cf/dir");
+    ASSERT_EQ(m_file.open("/cf/dir", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OP_OK);
+    U8 buffer[4];
+    FwSizeType size = sizeof(buffer);
+    EXPECT_EQ(m_file.read(buffer, size, Wait::WAIT), Status::OTHER_ERROR);
+    EXPECT_EQ(size, 0u);
+}
+
+// REQ-OSCFS-002: each mode asks OSAL for the access it needs, and no more
+TEST_F(CfsFileTest, OpenAccessModes) {
+    OsalStub::addFile("/cf/a.txt", "hello");
+    U8 buffer[4];
+    FwSizeType size = sizeof(buffer);
+    ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OP_OK);
+    EXPECT_EQ(OsalStub::lastOpenCreate().access, OS_READ_ONLY);
+    EXPECT_EQ(writeText("x"), Status::OTHER_ERROR);
+    m_file.close();
+    const Mode writing[] = {Mode::OPEN_WRITE, Mode::OPEN_APPEND, Mode::OPEN_CREATE};
+    for (const Mode mode : writing) {
+        ASSERT_EQ(m_file.open("/cf/a.txt", mode, Overwrite::OVERWRITE), Status::OP_OK) << mode;
+        EXPECT_EQ(OsalStub::lastOpenCreate().access, OS_WRITE_ONLY) << mode;
+        EXPECT_EQ(writeText("y"), Status::OP_OK) << mode;
+        EXPECT_EQ(m_file.seek(0, Seek::ABSOLUTE), Status::OP_OK);
+        size = sizeof(buffer);
+        EXPECT_EQ(m_file.read(buffer, size, Wait::WAIT), Status::OTHER_ERROR) << mode;
+        m_file.close();
+    }
 }
 
 // REQ-OSCFS-007 (Table 1): statuses that need no probe, through open
@@ -170,6 +208,14 @@ TEST_F(CfsFileTest, OpenNoFreeIds) {
     OsalStub::addFile("/cf/a.txt", "x");
     OsalStub::setObjectLimit(OsalStub::FILE_OBJECT, 0);
     EXPECT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::NO_MORE_RESOURCES);
+    // nothing is created or truncated when no handle is available
+    EXPECT_EQ(m_file.open("/cf/new.txt", Mode::OPEN_CREATE, Overwrite::OVERWRITE), Status::NO_MORE_RESOURCES);
+    EXPECT_FALSE(OsalStub::exists("/cf/new.txt"));
+    EXPECT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_CREATE, Overwrite::OVERWRITE), Status::NO_MORE_RESOURCES);
+    EXPECT_EQ(OsalStub::fileContent("/cf/a.txt"), "x");
+    U8 buffer[1];
+    FwSizeType size = sizeof(buffer);
+    EXPECT_EQ(m_file.read(buffer, size, Wait::WAIT), Status::NOT_OPENED);
 }
 
 // REQ-OSCFS-006: close releases the OSAL handle and may be repeated
@@ -180,6 +226,15 @@ TEST_F(CfsFileTest, Close) {
     EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 0u);
     m_file.close();
     EXPECT_EQ(OsalStub::calls(OsalStub::CLOSE), 1u);
+    // a close OSAL refuses still leaves the object closed
+    ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_WRITE, Overwrite::OVERWRITE), Status::OP_OK);
+    OsalStub::inject(OsalStub::CLOSE, OS_ERROR);
+    m_file.close();
+    FwSizeType result = 0;
+    EXPECT_EQ(m_file.position(result), Status::NOT_OPENED);
+    m_file.close();
+    EXPECT_EQ(OsalStub::calls(OsalStub::CLOSE), 2u);
+    EXPECT_EQ(m_hook.m_asserts, 0u);
 }
 
 // REQ-OSCFS-003: read returns the bytes at the position and stops at the end of the file
@@ -235,15 +290,24 @@ TEST_F(CfsFileTest, ReadFails) {
     EXPECT_EQ(size, 0u);
 }
 
-// REQ-OSCFS-003: sizes beyond one OSAL transfer are refused
+// REQ-OSCFS-060: sizes beyond one OSAL transfer are refused
 TEST_F(CfsFileTest, TransferTooLarge) {
     ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_WRITE, Overwrite::OVERWRITE), Status::OP_OK);
     U8 buffer[1] = {0};
-    FwSizeType size = static_cast<FwSizeType>(std::numeric_limits<int32>::max()) + 1;
+    // OSAL accepts sizes below UINT32_MAX / 2 only
+    FwSizeType size = static_cast<FwSizeType>(std::numeric_limits<int32>::max());
     EXPECT_EQ(m_file.read(buffer, size, Wait::WAIT), Status::BAD_SIZE);
+    size = static_cast<FwSizeType>(std::numeric_limits<int32>::max());
     EXPECT_EQ(m_file.write(buffer, size, Wait::WAIT), Status::BAD_SIZE);
     EXPECT_EQ(OsalStub::calls(OsalStub::READ), 0u);
     EXPECT_EQ(OsalStub::calls(OsalStub::WRITE), 0u);
+    // the largest size is passed to OSAL, which accepts it
+    size = static_cast<FwSizeType>(std::numeric_limits<int32>::max()) - 1;
+    OsalStub::inject(OsalStub::WRITE, 1);
+    OsalStub::inject(OsalStub::WRITE, OS_ERROR);
+    EXPECT_EQ(m_file.write(buffer, size, Wait::WAIT), Status::OTHER_ERROR);
+    EXPECT_EQ(size, 1u);
+    EXPECT_EQ(OsalStub::calls(OsalStub::WRITE), 2u);
 }
 
 // REQ-OSCFS-003: write stores the bytes at the position, repeating short writes
@@ -261,14 +325,26 @@ TEST_F(CfsFileTest, Write) {
     EXPECT_EQ(size, 0u);
 }
 
-// REQ-OSCFS-007 (Table 1): a write OSAL accepts only in part returns NO_SPACE and the bytes written
+// REQ-OSCFS-007 (Table 1): a full volume, as the POSIX OSAL reports it, and a write of zero bytes
 TEST_F(CfsFileTest, WriteNoSpace) {
     OsalStub::setCapacity(3);
     ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_CREATE, Overwrite::OVERWRITE), Status::OP_OK);
+    // POSIX OSAL: a short write, then OS_ERROR, which carries no cause
     FwSizeType size = 5;
-    EXPECT_EQ(m_file.write(reinterpret_cast<const U8*>("hello"), size, Wait::WAIT), Status::NO_SPACE);
+    EXPECT_EQ(m_file.write(reinterpret_cast<const U8*>("hello"), size, Wait::WAIT), Status::OTHER_ERROR);
     EXPECT_EQ(size, 3u);
     EXPECT_EQ(OsalStub::fileContent("/cf/a.txt"), "hel");
+    // an OSAL write that accepts nothing without an error is NO_SPACE
+    OsalStub::setCapacity(100);
+    OsalStub::inject(OsalStub::WRITE, 2);
+    OsalStub::inject(OsalStub::WRITE, 0);
+    size = 5;
+    EXPECT_EQ(m_file.write(reinterpret_cast<const U8*>("hello"), size, Wait::WAIT), Status::NO_SPACE);
+    EXPECT_EQ(size, 2u);
+    OsalStub::inject(OsalStub::WRITE, OS_ERR_OUTPUT_TOO_LARGE);
+    size = 5;
+    EXPECT_EQ(m_file.write(reinterpret_cast<const U8*>("hello"), size, Wait::WAIT), Status::NO_SPACE);
+    EXPECT_EQ(size, 0u);
 }
 
 // REQ-OSCFS-007: a failed write reports the bytes written before the failure
@@ -298,7 +374,7 @@ TEST_F(CfsFileTest, SeekPositionSize) {
     EXPECT_EQ(readAll(), "23456789");
 }
 
-// REQ-OSCFS-003, 007: seek failures
+// REQ-OSCFS-007, 060: seek failures
 TEST_F(CfsFileTest, SeekFails) {
     OsalStub::addFile("/cf/a.txt", "0123456789");
     ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OP_OK);
@@ -306,6 +382,12 @@ TEST_F(CfsFileTest, SeekFails) {
     EXPECT_EQ(m_file.seek(too_far, Seek::ABSOLUTE), Status::BAD_SIZE);
     EXPECT_EQ(m_file.seek(-too_far - 1, Seek::RELATIVE), Status::BAD_SIZE);
     EXPECT_EQ(OsalStub::calls(OsalStub::LSEEK), 0u);
+    // the limits themselves are passed to OSAL
+    EXPECT_EQ(m_file.seek(too_far - 1, Seek::ABSOLUTE), Status::OP_OK);
+    EXPECT_EQ(position(), static_cast<FwSizeType>(too_far - 1));
+    EXPECT_EQ(m_file.seek(-too_far, Seek::RELATIVE), Status::OTHER_ERROR);
+    EXPECT_EQ(OsalStub::calls(OsalStub::LSEEK), 3u);
+    EXPECT_EQ(m_file.seek(0, Seek::ABSOLUTE), Status::OP_OK);
     // before the start of the file: OSAL fails
     EXPECT_EQ(m_file.seek(-1, Seek::RELATIVE), Status::OTHER_ERROR);
     OsalStub::inject(OsalStub::LSEEK, OS_ERR_INVALID_ID);
@@ -315,7 +397,7 @@ TEST_F(CfsFileTest, SeekFails) {
     EXPECT_EQ(m_file.seek(5, Seek::ABSOLUTE), Status::OTHER_ERROR);
 }
 
-// REQ-OSCFS-007: position and size failures leave the result zero
+// REQ-OSCFS-007, 062: position and size failures leave the result zero
 TEST_F(CfsFileTest, PositionSizeFail) {
     OsalStub::addFile("/cf/a.txt", "0123456789");
     ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OP_OK);
@@ -370,9 +452,9 @@ TEST_F(CfsFileTest, PreallocateFails) {
 // REQ-OSCFS-005: flush returns OP_OK and makes no OSAL call
 TEST_F(CfsFileTest, Flush) {
     ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_CREATE, Overwrite::OVERWRITE), Status::OP_OK);
-    const unsigned int writes = OsalStub::calls(OsalStub::WRITE);
+    const unsigned int calls = OsalStub::totalCalls();
     EXPECT_EQ(m_file.flush(), Status::OP_OK);
-    EXPECT_EQ(OsalStub::calls(OsalStub::WRITE), writes);
+    EXPECT_EQ(OsalStub::totalCalls(), calls);
 }
 
 // REQ-OSCFS-007: calls on a file that is not open report NOT_OPENED
@@ -388,15 +470,26 @@ TEST_F(CfsFileTest, NotOpened) {
     EXPECT_EQ(m_file.preallocate(0, 1), Status::NOT_OPENED);
 }
 
-// A copy refers to the same OSAL file
+// SDD Idiosyncrasies: a copy shares the OSAL handle and position; closing one closes it for both
 TEST_F(CfsFileTest, CopySharesHandle) {
     OsalStub::addFile("/cf/a.txt", "0123456789");
     ASSERT_EQ(m_file.open("/cf/a.txt", Mode::OPEN_READ, Overwrite::OVERWRITE), Status::OP_OK);
-    CfsFile copy(m_file);
-    EXPECT_EQ(copy.seek(4, Seek::ABSOLUTE), Status::OP_OK);
-    EXPECT_EQ(position(), 4u);
-    EXPECT_NE(m_file.getHandle(), nullptr);
-    EXPECT_NE(m_file.getHandle(), copy.getHandle());
+    {
+        CfsFile copy(m_file);
+        EXPECT_EQ(copy.seek(4, Seek::ABSOLUTE), Status::OP_OK);
+        EXPECT_EQ(position(), 4u);
+        EXPECT_NE(m_file.getHandle(), nullptr);
+        EXPECT_NE(m_file.getHandle(), copy.getHandle());
+        EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 1u);
+        copy.close();
+    }
+    // the other copy still records the file as open, and OSAL rejects its id
+    EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 0u);
+    FwSizeType result = 0;
+    EXPECT_EQ(m_file.position(result), Status::NOT_OPENED);
+    U8 buffer[4];
+    FwSizeType size = sizeof(buffer);
+    EXPECT_EQ(m_file.read(buffer, size, Wait::WAIT), Status::NOT_OPENED);
 }
 
 }  // namespace

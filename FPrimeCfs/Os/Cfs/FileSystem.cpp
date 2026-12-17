@@ -35,7 +35,7 @@ static CfsFileSystem::Status map_status(int32 status) {
     return mapped;
 }
 
-//! \brief true when both paths are under OSAL virtual mount points of different volumes
+//! \brief true when both paths are under OSAL virtual mount points mapped to different host mount points
 static bool on_different_volumes(const char* path1, const char* path2) {
     char volume1[OS_FS_PHYS_NAME_LEN];
     char volume2[OS_FS_PHYS_NAME_LEN];
@@ -89,9 +89,10 @@ CfsFileSystem::Status CfsFileSystem::_rename(const char* sourcePath, const char*
         return map_status(status);
     }
     Status mapped = Status::OTHER_ERROR;
-    if (probePath(sourcePath) == PathProbe::MISSING) {
+    const PathProbe probe = probePath(sourcePath);
+    if (probe == PathProbe::MISSING) {
         mapped = Status::DOESNT_EXIST;
-    } else if (on_different_volumes(sourcePath, destPath)) {
+    } else if ((probe != PathProbe::UNKNOWN) && on_different_volumes(sourcePath, destPath)) {
         mapped = Status::EXDEV_ERROR;
     }
     return mapped;

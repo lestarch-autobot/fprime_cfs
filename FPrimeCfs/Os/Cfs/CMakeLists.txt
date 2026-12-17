@@ -90,3 +90,7 @@ register_fprime_ut(
     Os_RawTime_Cfs_Implementation
     Os_Console_Cfs_Implementation
 )
+# The suite runs in about a second; a hang is a failure
+if (TEST FPrimeCfs_Os_Cfs_Osal_ut_exe)
+    set_tests_properties(FPrimeCfs_Os_Cfs_Osal_ut_exe PROPERTIES TIMEOUT 300)
+endif()

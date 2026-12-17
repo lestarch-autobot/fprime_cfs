@@ -14,7 +14,7 @@ namespace Mutex {
 CfsConditionVariable::CfsConditionVariable() {
     osal_id_t id = OS_ObjectIdFromInteger(0);
     int32 status = OS_ERR_NAME_TAKEN;
-    for (U32 attempt = 0; (attempt < CREATE_NAME_ATTEMPTS) && (status == OS_ERR_NAME_TAKEN); attempt++) {
+    for (U32 attempt = 0; (attempt < createNameAttempts(OS_MAX_CONDVARS)) && (status == OS_ERR_NAME_TAKEN); attempt++) {
         char name[OS_MAX_API_NAME];
         makeObjectName("FpCnd_", name);
         status = OS_CondVarCreate(&id, name, 0);

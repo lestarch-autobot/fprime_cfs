@@ -116,6 +116,12 @@ void setMonotonicTime(int64 seconds, uint32 nanoseconds);
 //! Timeout in milliseconds of the last OS_CountSemTimedWait call
 uint32 lastTimedWaitMilliseconds();
 
+//! Number of condition variable locks the calling thread holds
+unsigned int condVarLocksHeldByCaller();
+
+//! Number of OSAL calls of any kind since reset
+unsigned int totalCalls();
+
 //! Count of a live counting semaphore, by creation order index
 uint32 semaphoreCount(unsigned int index);
 

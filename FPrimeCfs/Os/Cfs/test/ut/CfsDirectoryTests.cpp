@@ -46,6 +46,16 @@ TEST_F(CfsDirectoryTest, OpenAndRead) {
     EXPECT_STREQ(name, "unchanged");
 }
 
+// REQ-OSCFS-014: only `.` and `..` are skipped, not other names that start with a dot
+TEST_F(CfsDirectoryTest, ReadDotNames) {
+    OsalStub::addFile("/cf/dir/.hidden", "x");
+    OsalStub::addFile("/cf/dir/..x", "x");
+    OsalStub::addFile("/cf/dir/...", "x");
+    ASSERT_EQ(m_dir.open("/cf/dir", OpenMode::READ), Status::OP_OK);
+    const std::set<std::string> expected = {".hidden", "..x", "...", "a.txt", "b.txt", "sub"};
+    EXPECT_EQ(readAll(), expected);
+}
+
 // REQ-OSCFS-014, 044: an empty directory has no entries
 TEST_F(CfsDirectoryTest, ReadEmpty) {
     ASSERT_EQ(m_dir.open("/cf/dir/sub", OpenMode::READ), Status::OP_OK);
@@ -53,7 +63,7 @@ TEST_F(CfsDirectoryTest, ReadEmpty) {
     EXPECT_EQ(m_dir.read(name, sizeof(name)), Status::NO_MORE_FILES);
 }
 
-// REQ-OSCFS-014: a name longer than the buffer is truncated and terminated
+// REQ-OSCFS-063: a name longer than the buffer is truncated and terminated
 TEST_F(CfsDirectoryTest, ReadTruncates) {
     ASSERT_EQ(m_dir.open("/cf/dir", OpenMode::READ), Status::OP_OK);
     char name[4] = {'#', '#', '#', '#'};
@@ -82,6 +92,13 @@ TEST_F(CfsDirectoryTest, Close) {
     m_dir.close();
     EXPECT_EQ(OsalStub::calls(OsalStub::DIR_CLOSE), 1u);
     EXPECT_NE(m_dir.getHandle(), nullptr);
+    // a close OSAL refuses still leaves the object closed
+    ASSERT_EQ(m_dir.open("/cf/dir", OpenMode::READ), Status::OP_OK);
+    OsalStub::inject(OsalStub::DIR_CLOSE, OS_ERROR);
+    m_dir.close();
+    m_dir.close();
+    EXPECT_EQ(OsalStub::calls(OsalStub::DIR_CLOSE), 2u);
+    EXPECT_EQ(m_hook.m_asserts, 0u);
 }
 
 // REQ-OSCFS-013: CREATE_IF_MISSING creates a missing directory and accepts an existing one

@@ -5,6 +5,7 @@
 // ======================================================================
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <set>
 #include <string>
 #include <thread>
@@ -38,6 +39,30 @@ class FailingMutex : public Os::Test::MutexTestInterceptor {
     }
     bool m_failTake = false;
     bool m_failRelease = false;
+};
+
+//! Runs test code at the two points of pend where the lock order matters
+class PendObserver : public Os::Test::MutexTestInterceptor {
+  public:
+    Status take(Os::MutexInterface& real) override {
+        if (std::this_thread::get_id() == this->m_thread) {
+            this->m_locksHeldAtTake = OsalStub::condVarLocksHeldByCaller();
+        }
+        return real.take();
+    }
+    Status release(Os::MutexInterface& real) override {
+        const Status status = real.release();
+        if ((std::this_thread::get_id() == this->m_thread) && this->m_afterRelease) {
+            // moved out first so the function runs once
+            const std::function<void()> run = std::move(this->m_afterRelease);
+            this->m_afterRelease = nullptr;
+            run();
+        }
+        return status;
+    }
+    std::thread::id m_thread;
+    std::function<void()> m_afterRelease;
+    unsigned int m_locksHeldAtTake = 99;
 };
 
 //! Wait, bounded, until the fake reports the wanted number of condition variable waiters
@@ -91,22 +116,23 @@ TEST_F(CfsMutexTest, UniqueNames) {
     EXPECT_EQ(names.size(), 13u);
 }
 
-// REQ-OSCFS-019: a name already taken in OSAL is retried with a new name
+// REQ-OSCFS-019, 061: a name already taken in OSAL is retried with a new name
 TEST_F(CfsMutexTest, NameTakenRetries) {
-    OsalStub::inject(OsalStub::MUT_CREATE, OS_ERR_NAME_TAKEN, 3);
+    // every other entry of the OSAL table may hold a name this library would generate
+    OsalStub::inject(OsalStub::MUT_CREATE, OS_ERR_NAME_TAKEN, OS_MAX_MUTEXES);
     {
         CfsMutex mutex;
-        EXPECT_EQ(OsalStub::calls(OsalStub::MUT_CREATE), 4u);
+        EXPECT_EQ(OsalStub::calls(OsalStub::MUT_CREATE), OS_MAX_MUTEXES + 1u);
         EXPECT_EQ(mutex.take(), MutexStatus::OP_OK);
         EXPECT_EQ(mutex.release(), MutexStatus::OP_OK);
     }
     EXPECT_EQ(m_hook.m_asserts, 0u);
     // the attempts are bounded
-    OsalStub::inject(OsalStub::MUT_CREATE, OS_ERR_NAME_TAKEN, 4);
+    OsalStub::inject(OsalStub::MUT_CREATE, OS_ERR_NAME_TAKEN, OS_MAX_MUTEXES + 1);
     {
         CfsMutex mutex;
     }
-    EXPECT_EQ(OsalStub::calls(OsalStub::MUT_CREATE), 8u);
+    EXPECT_EQ(OsalStub::calls(OsalStub::MUT_CREATE), 2u * (OS_MAX_MUTEXES + 1u));
     EXPECT_EQ(m_hook.m_asserts, 1u);
     EXPECT_EQ(m_hook.m_lastArg, static_cast<FwAssertArgType>(OS_ERR_NAME_TAKEN));
 }
@@ -192,11 +218,17 @@ TEST_F(CfsConditionVariableTest, CreateDelete) {
     EXPECT_EQ(m_hook.m_asserts, 1u);
     EXPECT_EQ(m_hook.m_lastArg, static_cast<FwAssertArgType>(OS_ERR_NO_FREE_IDS));
     OsalStub::setObjectLimit(OsalStub::CONDVAR_OBJECT, 4);
-    OsalStub::inject(OsalStub::CONDVAR_CREATE, OS_ERR_NAME_TAKEN, 2);
+    OsalStub::inject(OsalStub::CONDVAR_CREATE, OS_ERR_NAME_TAKEN, OS_MAX_CONDVARS);
     {
         CfsConditionVariable variable;
     }
     EXPECT_EQ(m_hook.m_asserts, 1u);
+    OsalStub::inject(OsalStub::CONDVAR_CREATE, OS_ERR_NAME_TAKEN, OS_MAX_CONDVARS + 1);
+    {
+        CfsConditionVariable variable;
+    }
+    EXPECT_EQ(m_hook.m_asserts, 2u);
+    EXPECT_EQ(m_hook.m_lastArg, static_cast<FwAssertArgType>(OS_ERR_NAME_TAKEN));
 }
 
 // REQ-OSCFS-024: pend releases the mutex while waiting and holds it again on return
@@ -228,7 +260,69 @@ TEST_F(CfsConditionVariableTest, PendNotify) {
     EXPECT_EQ(m_hook.m_asserts, 0u);
 }
 
-// REQ-OSCFS-025: a notification made while the awaited state changes under the mutex is not lost
+// REQ-OSCFS-025: a notifier that runs in the gap between pend's release of the mutex and its wait
+// still wakes the pending task
+TEST_F(CfsConditionVariableTest, NoLostWakeupInGap) {
+    // the notifier calls notify after releasing the mutex, or while holding it
+    for (const bool notify_holding_mutex : {false, true}) {
+        CfsConditionVariable variable;
+        Os::Mutex mutex;
+        PendObserver observer;
+        observer.m_thread = std::this_thread::get_id();
+        bool ready = false;
+        std::atomic<bool> notified{false};
+        std::thread notifier;
+        observer.m_afterRelease = [&]() {
+            notifier = std::thread([&]() {
+                mutex.lock();
+                ready = true;
+                if (notify_holding_mutex) {
+                    variable.notify();
+                    mutex.unLock();
+                } else {
+                    mutex.unLock();
+                    variable.notify();
+                }
+                notified = true;
+            });
+            // Give the notifier time to finish. It cannot while this task holds the condition
+            // variable's lock; were that lock not held here, the notify would come before the wait.
+            for (unsigned int i = 0; (i < 200) && !notified; i++) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            EXPECT_FALSE(notified) << "notify completed before the pending task was waiting";
+        };
+        mutex.lock();
+        unsigned int pends = 0;
+        while (!ready && (pends < 10)) {
+            // a lost wake-up shows as the fake's bounded wait failing
+            EXPECT_EQ(variable.pend(mutex), CondStatus::OP_OK);
+            pends++;
+        }
+        EXPECT_TRUE(ready);
+        mutex.unLock();
+        notifier.join();
+        EXPECT_TRUE(notified);
+    }
+    EXPECT_EQ(m_hook.m_asserts, 0u);
+}
+
+// Section 4.4: pend takes the mutex again only after releasing the condition variable's lock
+TEST_F(CfsConditionVariableTest, PendLockOrder) {
+    CfsConditionVariable variable;
+    Os::Mutex mutex;
+    PendObserver observer;
+    observer.m_thread = std::this_thread::get_id();
+    mutex.lock();
+    // the fake's wait returns at once when its status is injected
+    OsalStub::inject(OsalStub::CONDVAR_WAIT, OS_SUCCESS);
+    EXPECT_EQ(variable.pend(mutex), CondStatus::OP_OK);
+    EXPECT_EQ(observer.m_locksHeldAtTake, 0u);
+    EXPECT_EQ(OsalStub::condVarLocksHeldByCaller(), 0u);
+    mutex.unLock();
+}
+
+// REQ-OSCFS-025: notifications at arbitrary points around pend are not lost
 TEST_F(CfsConditionVariableTest, NoLostWakeup) {
     CfsConditionVariable variable;
     Os::Mutex mutex;
@@ -430,6 +524,23 @@ TEST_F(CfsCountingSemaphoreTest, CreateDelete) {
     EXPECT_EQ(m_hook.m_asserts, 2u);
 }
 
+// REQ-OSCFS-061: a semaphore name already taken in OSAL is retried with a new name
+TEST_F(CfsCountingSemaphoreTest, NameTakenRetries) {
+    OsalStub::inject(OsalStub::COUNTSEM_CREATE, OS_ERR_NAME_TAKEN, OS_MAX_COUNT_SEMAPHORES);
+    {
+        CfsCountingSemaphore semaphore(2);
+        EXPECT_EQ(OsalStub::calls(OsalStub::COUNTSEM_CREATE), OS_MAX_COUNT_SEMAPHORES + 1u);
+        EXPECT_EQ(OsalStub::semaphoreCount(0), 2u);
+    }
+    EXPECT_EQ(m_hook.m_asserts, 0u);
+    OsalStub::inject(OsalStub::COUNTSEM_CREATE, OS_ERR_NAME_TAKEN, OS_MAX_COUNT_SEMAPHORES + 1);
+    {
+        CfsCountingSemaphore semaphore(2);
+    }
+    EXPECT_EQ(m_hook.m_asserts, 1u);
+    EXPECT_EQ(m_hook.m_lastArg, static_cast<FwAssertArgType>(OS_ERR_NAME_TAKEN));
+}
+
 // REQ-OSCFS-029: post increments and wait decrements the count
 TEST_F(CfsCountingSemaphoreTest, PostWait) {
     CfsCountingSemaphore semaphore(1);
@@ -484,6 +595,8 @@ TEST_F(CfsCountingSemaphoreTest, WaitTimeoutRange) {
     EXPECT_EQ(OsalStub::lastTimedWaitMilliseconds(), 0xFFFFFFFFu);
     EXPECT_EQ(semaphore.waitTimeout(Fw::TimeInterval(4294967, 295001)), SemStatus::ERROR_INVALID);
     EXPECT_EQ(semaphore.waitTimeout(Fw::TimeInterval(0xFFFFFFFFu, 999999)), SemStatus::ERROR_INVALID);
+    // 4294968 s is 704 ms when the multiplication wraps at 32 bits
+    EXPECT_EQ(semaphore.waitTimeout(Fw::TimeInterval(4294968, 0)), SemStatus::ERROR_INVALID);
     EXPECT_EQ(OsalStub::calls(OsalStub::COUNTSEM_TIMED_WAIT), 1u);
     EXPECT_EQ(OsalStub::semaphoreCount(0), 1u);
 }

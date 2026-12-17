@@ -55,10 +55,13 @@ TEST_F(CfsRawTimeTest, NowOverflow) {
     EXPECT_EQ(time.now(), Status::OP_OVERFLOW);
     OsalStub::setMonotonicTime(-1, 0);
     EXPECT_EQ(time.now(), Status::OP_OVERFLOW);
+    // between -1 s and 0: whole seconds are zero and only the nanosecond part is out of range
+    OsalStub::setMonotonicTime(-1, 500000000);
+    EXPECT_EQ(time.now(), Status::OP_OVERFLOW);
     expectInterval(time, at(0xFFFFFFFFLL, 0), 0, 0);
 }
 
-// REQ-OSCFS-033: the interval is the absolute difference, in either order
+// REQ-OSCFS-033, 064: the interval is the absolute difference, in either order
 TEST_F(CfsRawTimeTest, GetTimeInterval) {
     const CfsRawTime early = at(10, 900000000);
     const CfsRawTime late = at(12, 100000000);
@@ -112,7 +115,7 @@ TEST_F(CfsRawTimeTest, DeserializeShort) {
     }
 }
 
-// REQ-OSCFS-034: nanoseconds of a second or more are rejected
+// REQ-OSCFS-065: nanoseconds of a second or more are rejected
 TEST_F(CfsRawTimeTest, DeserializeBadNanoseconds) {
     CfsRawTime time = at(50, 600);
     // 1000000000 = 0x3B9ACA00

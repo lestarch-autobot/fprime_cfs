@@ -68,6 +68,16 @@ TEST_F(CfsFileSystemTest, RemoveDirectoryFails) {
     EXPECT_EQ(m_fs._removeDirectory("/cf/dir"), Status::INVALID_PATH);
     OsalStub::inject(OsalStub::RMDIR, OS_ERR_NOT_IMPLEMENTED);
     EXPECT_EQ(m_fs._removeDirectory("/cf/dir"), Status::NOT_SUPPORTED);
+    OsalStub::inject(OsalStub::RMDIR, OS_ERR_OPERATION_NOT_SUPPORTED);
+    EXPECT_EQ(m_fs._removeDirectory("/cf/dir"), Status::NOT_SUPPORTED);
+    OsalStub::inject(OsalStub::RMDIR, OS_INVALID_POINTER);
+    EXPECT_EQ(m_fs._removeDirectory("/cf/dir"), Status::INVALID_PATH);
+    OsalStub::inject(OsalStub::RMDIR, OS_ERR_INCORRECT_OBJ_STATE);
+    EXPECT_EQ(m_fs._removeDirectory("/cf/dir"), Status::OTHER_ERROR);
+    // a path under no OSAL volume is rejected by OSAL itself
+    EXPECT_EQ(m_fs._removeDirectory("/nomount/dir"), Status::INVALID_PATH);
+    EXPECT_EQ(m_fs._removeFile("/nomount/a.txt"), Status::INVALID_PATH);
+    EXPECT_EQ(m_fs._rename("/nomount/a.txt", "/cf/a.txt"), Status::INVALID_PATH);
 }
 
 // REQ-OSCFS-041: rename renames the path through OSAL
@@ -96,6 +106,9 @@ TEST_F(CfsFileSystemTest, RenameFails) {
     // a volume cannot be determined: not reported as a cross-volume rename
     OsalStub::inject(OsalStub::RENAME, OS_ERROR);
     EXPECT_EQ(m_fs._rename("/cf/a.txt", "/elsewhere/b.txt"), Status::OTHER_ERROR);
+    // the source probe fails for another reason: nothing explains the failure
+    OsalStub::inject(OsalStub::STAT, OS_ERR_INVALID_ID);
+    EXPECT_EQ(m_fs._rename("/cf/a.txt", "/ram/b.txt"), Status::OTHER_ERROR);
     OsalStub::inject(OsalStub::GET_PHYS_DRIVE_NAME, OS_ERR_INCORRECT_OBJ_STATE);
     EXPECT_EQ(m_fs._rename("/cf/a.txt", "/ram/b.txt"), Status::OTHER_ERROR);
     OsalStub::inject(OsalStub::RENAME, OS_FS_ERR_NAME_TOO_LONG);
@@ -114,7 +127,7 @@ TEST_F(CfsFileSystemTest, GetFreeSpace) {
     EXPECT_EQ(free, 204800u);
 }
 
-// REQ-OSCFS-012: getFreeSpace failures leave the outputs unchanged
+// REQ-OSCFS-012, 062: getFreeSpace failures leave the outputs unchanged
 TEST_F(CfsFileSystemTest, GetFreeSpaceFails) {
     FwSizeType total = 7;
     FwSizeType free = 8;

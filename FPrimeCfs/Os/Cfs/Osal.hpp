@@ -24,7 +24,7 @@ namespace Cfs {
 
 //! \brief result of probing a path with OS_stat
 enum class PathProbe : U8 {
-    MISSING,    //!< OS_stat returned OS_ERROR: the path does not exist
+    MISSING,    //!< OS_stat returned OS_ERROR: taken as a path that does not exist
     FILE,       //!< path exists and is not a directory
     DIRECTORY,  //!< path exists and is a directory
     UNKNOWN,    //!< OS_stat failed for another reason; nothing is known about the path
@@ -43,8 +43,12 @@ PathProbe probePath(const char* path);
 //! \param name: (output) buffer of OS_MAX_API_NAME characters
 void makeObjectName(const char* prefix, char* name);
 
-//! \brief number of creation attempts when OSAL reports the generated name as taken
-constexpr U32 CREATE_NAME_ATTEMPTS = 4;
+//! \brief creation attempts for an object type whose OSAL table holds `table_size` objects
+//!
+//! At most `table_size` names of the type are taken, so this many consecutive names include a free one.
+constexpr U32 createNameAttempts(U32 table_size) {
+    return table_size + 1;
+}
 
 }  // namespace Cfs
 }  // namespace Os

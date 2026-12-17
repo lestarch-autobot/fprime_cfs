@@ -31,6 +31,7 @@ struct Node {
 struct OpenFile {
     std::string path;
     size_t position;
+    int32 access;
 };
 
 struct OpenDir {
@@ -79,6 +80,23 @@ struct Fake {
     std::vector<std::string> printed;
     std::atomic<unsigned int> waiters{0};
 };
+
+// Longest time a blocking call waits before it fails, so that a defect fails a test instead of hanging it
+const std::chrono::seconds BLOCK_LIMIT(10);
+
+// Condition variable locks held by the calling thread
+thread_local unsigned int t_condVarLocksHeld = 0;
+
+// Injected lock failures the calling thread has not yet matched with an unlock
+thread_local unsigned int t_condVarLocksRefused = 0;
+
+// As OSAL OS_TranslatePath: a path must be under a virtual mount point
+bool onVolume(const char* path) {
+    const std::string text(path);
+    const size_t slash = text.find('/', 1);
+    const std::string volume = (slash == std::string::npos) ? text : text.substr(0, slash);
+    return volume == "/cf" || volume == "/ram";
+}
 
 Fake& fake() {
     static Fake s_fake;
@@ -176,6 +194,7 @@ int32 deleteObject(Fake& f, OsalStub::ObjectType type, uint32 id) {
 namespace OsalStub {
 
 void reset() {
+    t_condVarLocksRefused = 0;
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     for (unsigned int i = 0; i < NUM_CALLS; i++) {
@@ -184,6 +203,13 @@ void reset() {
     }
     for (unsigned int i = 0; i < NUM_OBJECT_TYPES; i++) {
         f.limits[i] = 1000;
+        if (i == OsalStub::MUTEX_OBJECT) {
+            f.limits[i] = OS_MAX_MUTEXES;
+        } else if (i == OsalStub::CONDVAR_OBJECT) {
+            f.limits[i] = OS_MAX_CONDVARS;
+        } else if (i == OsalStub::COUNTSEM_OBJECT) {
+            f.limits[i] = OS_MAX_COUNT_SEMAPHORES;
+        }
         f.createdNames[i].clear();
         f.liveNames[i].clear();
         f.idNames[i].clear();
@@ -353,6 +379,20 @@ unsigned int condVarWaiters() {
     return fake().waiters.load();
 }
 
+unsigned int condVarLocksHeldByCaller() {
+    return t_condVarLocksHeld;
+}
+
+unsigned int totalCalls() {
+    Fake& f = fake();
+    std::lock_guard<std::mutex> lock(f.guard);
+    unsigned int total = 0;
+    for (unsigned int i = 0; i < OsalStub::NUM_CALLS; i++) {
+        total += f.callCounts[i];
+    }
+    return total;
+}
+
 }  // namespace OsalStub
 
 using OsalStub::Call;
@@ -373,25 +413,35 @@ int32 OS_OpenCreate(osal_id_t* filedes, const char* path, int32 flags, int32 acc
     if (std::strlen(path) >= OS_MAX_PATH_LEN) {
         return OS_FS_ERR_PATH_TOO_LONG;
     }
-    auto found = f.nodes.find(path);
-    if (found == f.nodes.end()) {
-        const auto parent = f.nodes.find(parentOf(path));
-        if ((flags & OS_FILE_FLAG_CREATE) == 0 || parent == f.nodes.end() || !parent->second.directory) {
-            return OS_ERROR;
-        }
-        found = f.nodes.insert(std::make_pair(std::string(path), Node{false, ""})).first;
-    } else if (found->second.directory) {
-        return OS_ERROR;
+    if (!onVolume(path)) {
+        return OS_FS_ERR_PATH_INVALID;
     }
+    // As OSAL: the id is allocated before the file is opened or created
     uint32 id = 0;
     status = createObject(f, OsalStub::FILE_OBJECT, nullptr, id);
     if (status != OS_SUCCESS) {
         return status;
     }
+    auto found = f.nodes.find(path);
+    bool failed = false;
+    if (found == f.nodes.end()) {
+        const auto parent = f.nodes.find(parentOf(path));
+        failed = (flags & OS_FILE_FLAG_CREATE) == 0 || parent == f.nodes.end() || !parent->second.directory;
+        if (!failed) {
+            found = f.nodes.insert(std::make_pair(std::string(path), Node{false, ""})).first;
+        }
+    } else if (found->second.directory) {
+        // As open(2): a directory opens read-only (reads then fail) and not for writing
+        failed = (access_mode != OS_READ_ONLY) || ((flags & (OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE)) != 0);
+    }
+    if (failed) {
+        (void)deleteObject(f, OsalStub::FILE_OBJECT, id);
+        return OS_ERROR;
+    }
     if ((flags & OS_FILE_FLAG_TRUNCATE) != 0) {
         found->second.content.clear();
     }
-    f.files[id] = OpenFile{path, 0};
+    f.files[id] = OpenFile{path, 0, access_mode};
     *filedes = id;
     return OS_SUCCESS;
 }
@@ -412,11 +462,18 @@ int32 OS_read(osal_id_t filedes, void* buffer, size_t nbytes) {
     if (intercept(Call::READ, status)) {
         return status;
     }
+    // As OSAL OS_CHECK_SIZE
+    if ((nbytes == 0) || (nbytes >= (UINT32_MAX / 2))) {
+        return OS_ERR_INVALID_SIZE;
+    }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const auto file = f.files.find(filedes);
     if (file == f.files.end()) {
         return OS_ERR_INVALID_ID;
+    }
+    if (file->second.access == OS_WRITE_ONLY || f.nodes[file->second.path].directory) {
+        return OS_ERROR;
     }
     const std::string& content = f.nodes[file->second.path].content;
     size_t available = (file->second.position < content.size()) ? content.size() - file->second.position : 0;
@@ -434,11 +491,18 @@ int32 OS_write(osal_id_t filedes, const void* buffer, size_t nbytes) {
     if (intercept(Call::WRITE, status)) {
         return status;
     }
+    // As OSAL OS_CHECK_SIZE
+    if ((nbytes == 0) || (nbytes >= (UINT32_MAX / 2))) {
+        return OS_ERR_INVALID_SIZE;
+    }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const auto file = f.files.find(filedes);
     if (file == f.files.end()) {
         return OS_ERR_INVALID_ID;
+    }
+    if (file->second.access == OS_READ_ONLY) {
+        return OS_ERROR;
     }
     std::string& content = f.nodes[file->second.path].content;
     size_t count = nbytes;
@@ -451,6 +515,10 @@ int32 OS_write(osal_id_t filedes, const void* buffer, size_t nbytes) {
     const size_t growth = (end > content.size()) ? end - content.size() : 0;
     if (growth > room) {
         count -= (growth - room);
+        // As write(2) on a full device: a short count while room remains, then an error
+        if (count == 0) {
+            return OS_ERROR;
+        }
     }
     if (file->second.position + count > content.size()) {
         content.resize(file->second.position + count, '\0');
@@ -511,6 +579,9 @@ int32 OS_stat(const char* path, os_fstat_t* filestats) {
     if (intercept(Call::STAT, status)) {
         return status;
     }
+    if (!onVolume(path)) {
+        return OS_FS_ERR_PATH_INVALID;
+    }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const auto found = f.nodes.find(path);
@@ -529,6 +600,9 @@ int32 OS_remove(const char* path) {
     if (intercept(Call::REMOVE, status)) {
         return status;
     }
+    if (!onVolume(path)) {
+        return OS_FS_ERR_PATH_INVALID;
+    }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const auto found = f.nodes.find(path);
@@ -544,6 +618,9 @@ int32 OS_rename(const char* old_filename, const char* new_filename) {
     int32 status = OS_SUCCESS;
     if (intercept(Call::RENAME, status)) {
         return status;
+    }
+    if (!onVolume(old_filename) || !onVolume(new_filename)) {
+        return OS_FS_ERR_PATH_INVALID;
     }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
@@ -567,6 +644,9 @@ int32 OS_mkdir(const char* path, uint32 access) {
     if (intercept(Call::MKDIR, status)) {
         return status;
     }
+    if (!onVolume(path)) {
+        return OS_FS_ERR_PATH_INVALID;
+    }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const auto found = f.nodes.find(path);
@@ -586,6 +666,9 @@ int32 OS_rmdir(const char* path) {
     if (intercept(Call::RMDIR, status)) {
         return status;
     }
+    if (!onVolume(path)) {
+        return OS_FS_ERR_PATH_INVALID;
+    }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const auto found = f.nodes.find(path);
@@ -601,6 +684,9 @@ int32 OS_DirectoryOpen(osal_id_t* dir_id, const char* path) {
     if (intercept(Call::DIR_OPEN, status)) {
         return status;
     }
+    if (!onVolume(path)) {
+        return OS_FS_ERR_PATH_INVALID;
+    }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const auto found = f.nodes.find(path);
@@ -614,13 +700,19 @@ int32 OS_DirectoryOpen(osal_id_t* dir_id, const char* path) {
     }
     OpenDir dir;
     dir.next = 0;
-    dir.entries.push_back(".");
-    dir.entries.push_back("..");
+    // readdir order is not defined: `.` follows the first entry and `..` comes last
     for (const auto& node : f.nodes) {
         if (node.first != path && parentOf(node.first) == path) {
             dir.entries.push_back(node.first.substr(node.first.find_last_of('/') + 1));
+            if (dir.entries.size() == 1) {
+                dir.entries.push_back(".");
+            }
         }
     }
+    if (dir.entries.empty()) {
+        dir.entries.push_back(".");
+    }
+    dir.entries.push_back("..");
     f.dirs[id] = dir;
     *dir_id = id;
     return OS_SUCCESS;
@@ -797,6 +889,9 @@ static std::shared_ptr<CondVar> findCondVar(osal_id_t id) {
 int32 OS_CondVarLock(osal_id_t var_id) {
     int32 status = OS_SUCCESS;
     if (intercept(Call::CONDVAR_LOCK, status)) {
+        if (status != OS_SUCCESS) {
+            t_condVarLocksRefused++;
+        }
         return status;
     }
     const std::shared_ptr<CondVar> var = findCondVar(var_id);
@@ -804,20 +899,29 @@ int32 OS_CondVarLock(osal_id_t var_id) {
         return OS_ERR_INVALID_ID;
     }
     var->lock.lock();
+    t_condVarLocksHeld++;
     return OS_SUCCESS;
 }
 
+// An injected status is returned after the unlock, so a test never leaves the lock held
 int32 OS_CondVarUnlock(osal_id_t var_id) {
     int32 status = OS_SUCCESS;
-    if (intercept(Call::CONDVAR_UNLOCK, status)) {
-        return status;
-    }
+    const bool injected = intercept(Call::CONDVAR_UNLOCK, status);
     const std::shared_ptr<CondVar> var = findCondVar(var_id);
     if (!var) {
         return OS_ERR_INVALID_ID;
     }
+    if (t_condVarLocksRefused > 0) {
+        // the unlock that follows an injected lock failure, when the test's assert does not stop the caller
+        t_condVarLocksRefused--;
+        return injected ? status : OS_SUCCESS;
+    }
+    if (t_condVarLocksHeld == 0) {
+        return injected ? status : OS_ERROR;
+    }
+    t_condVarLocksHeld--;
     var->lock.unlock();
-    return OS_SUCCESS;
+    return injected ? status : OS_SUCCESS;
 }
 
 int32 OS_CondVarSignal(osal_id_t var_id) {
@@ -858,10 +962,10 @@ int32 OS_CondVarWait(osal_id_t var_id) {
     }
     std::unique_lock<std::mutex> held(var->lock, std::adopt_lock);
     fake().waiters++;
-    var->condition.wait(held);
+    const bool notified = var->condition.wait_for(held, BLOCK_LIMIT) == std::cv_status::no_timeout;
     fake().waiters--;
     (void)held.release();
-    return OS_SUCCESS;
+    return notified ? OS_SUCCESS : OS_ERROR;
 }
 
 int32 OS_CondVarDelete(osal_id_t var_id) {
@@ -931,7 +1035,9 @@ int32 OS_CountSemTake(osal_id_t sem_id) {
         return OS_ERR_INVALID_ID;
     }
     std::unique_lock<std::mutex> lock(sem->lock);
-    sem->condition.wait(lock, [&sem] { return sem->count > 0; });
+    if (!sem->condition.wait_for(lock, BLOCK_LIMIT, [&sem] { return sem->count > 0; })) {
+        return OS_SEM_FAILURE;
+    }
     sem->count--;
     return OS_SUCCESS;
 }

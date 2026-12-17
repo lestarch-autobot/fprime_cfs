@@ -52,6 +52,9 @@ typedef size_t osal_blockcount_t;
 #define OS_MAX_PATH_LEN 64
 #define OS_FS_PHYS_NAME_LEN 64
 #define OS_BUFFER_SIZE 32
+#define OS_MAX_MUTEXES 32
+#define OS_MAX_CONDVARS 8
+#define OS_MAX_COUNT_SEMAPHORES 8
 
 /* Object ids (osapi-idmap.h) */
 static inline unsigned long OS_ObjectIdToInteger(osal_id_t object_id) {
