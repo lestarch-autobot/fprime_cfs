@@ -18,8 +18,10 @@ module FPrimeCfs {
             LOAD_EMPTY          @< CFE_TBL_Load of an empty table at setup
             SETUP_GET_ADDRESS   @< CFE_TBL_GetAddress at setup
             MODIFIED            @< CFE_TBL_Modified after a stored set
+            GET_STATUS          @< CFE_TBL_GetStatus on a schedule tick
+            VALIDATE            @< CFE_TBL_Validate on a schedule tick
             RELEASE_ADDRESS     @< CFE_TBL_ReleaseAddress on a schedule tick
-            MANAGE              @< CFE_TBL_Manage on a schedule tick
+            UPDATE              @< CFE_TBL_Update on a schedule tick
             TICK_GET_ADDRESS    @< CFE_TBL_GetAddress on a schedule tick
         }
 
