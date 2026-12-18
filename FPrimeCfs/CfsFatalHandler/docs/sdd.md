@@ -177,7 +177,14 @@ the `fprime_cfs_reference` deployment (`test/int/test_fatal_handler.py`), where 
 Observed in the reference deployment (`FPrimeApp.fatalTrigger.TRIGGER_FATAL`, 4 runs): ES logged
 `Application FPRIME_APP called CFE_ES_ExitApp` 1.0 s after the FATAL trace and
 `Exit Application FPRIME_APP Completed.` within 2 s more; the FATAL event reached the ground; the cFS
-process kept its process ID and `RAW_COMMANDER` kept sending. ES also logged
+process kept its process ID and `RAW_COMMANDER` kept sending. The FATAL event is not mirrored to EVS:
+the handler runs inside the event's `Log` port call and does not return, so the text port that feeds
+`FPrimeCfs.EvsMirror` is never called for it.
+
+Observed in the CfsSysLog integration test (assertion injected with gdb into a task waiting on its queue):
+a second FATAL was announced during the ES clean-up by that task, whose ES task record was already
+deleted. `CFE_ES_ExitApp` returned for it after its 1000 ms delay, the handler wrote the returned-exit
+line and returned (the unresolved-task case of section 6), and the clean-up completed. ES also logged
 `CFE_ES_GetTaskInfo: Task ID Not Active` once per child task during the clean-up.
 
 Not shown by any test: a FATAL on the main task of the hosting application; the effect on ES of

@@ -394,4 +394,4 @@ also shows that cFS keeps running.
 | `test_assert_text_in_system_log_dump` | 016 |
 | `test_hook_registered_after_assert_fatal_adapter` | 017 |
 | `test_logger_output_not_in_system_log` | none; `Fw::Logger` output adds no system log entry: the only FATAL text is the `CfsFatalHandler` trace |
-| `test_assert_stops_only_application` | none; assertion text, FATAL trace and ES exit request are in the dump in that order, and the cFS process keeps running |
+| `test_assert_stops_only_application` | none; assertion text, exactly one FATAL trace and the ES exit request are in the dump in that order, and the cFS process keeps running. gdb injects the assertion into a task waiting on its queue; during the exit that task gives the queue mutex ES already deleted, and `Os::Mutex` asserts. The test allows that one assertion with its FATAL trace and returned-exit line after the exit request, and nothing else. Its text is not in the system log: it is nested (section on the nested assertion), the task's first assertion never having left `reportAssert`. A commanded FATAL shows no such assertion |

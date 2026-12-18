@@ -11,9 +11,13 @@ F Prime application only: the log is dumped after ES reports the end of that exi
 dump also shows that cFS and ES keep running. The tests need a deployment whose CfsCore
 uses FPrimeCfs.CfsFatalHandler (the default of CfsCoreConfig).
 
-gdb interrupts the asserting task at an arbitrary point, usually while it waits on its
-queue. The teardown of the topology may then raise a second assertion on the main task of
-the application while ES deletes it; the tests accept its FATAL trace in the system log.
+gdb interrupts the asserting task while it waits on its queue, a point no FW_ASSERT of
+flight code can be at. When ES deletes the application that task leaves the wait and gives
+the queue mutex, which ES has already deleted: Os::Mutex asserts (TEARDOWN_ASSERT). That
+second assertion is a product of the injection, not of the FATAL path; it is absent after a
+commanded FATAL (test/int/test_fatal_handler.py of the reference). The tests allow exactly
+that assertion, after the exit request, with one FATAL trace and one returned-exit line of
+the handler, and nothing else.
 
 Run with:
 
@@ -47,6 +51,8 @@ APP = "FPRIME_APP"
 # Lines FPrimeCfs.CfsFatalHandler writes to the system log; the first names the FATAL event
 FATAL_TRACE = r"CfsFatalHandler: FATAL 0x[0-9a-f]+ handled; requesting ES exit"
 FATAL_RETURNED = r"CfsFatalHandler: FATAL 0x[0-9a-f]+: CFE_ES_ExitApp returned"
+# Console line of the one assertion the injection itself may cause during the exit (module docstring)
+TEARDOWN_ASSERT = r'Assert: "[^"]*Os/Mutex\.hpp:\d+"'
 # ES messages of an application that ends through CFE_ES_ExitApp
 EXIT_REQUESTED = f"CFE_ES_ExitApp: Application {APP} called CFE_ES_ExitApp"
 EXIT_COMPLETED = f"Exit Application {APP} Completed."
@@ -206,11 +212,11 @@ def test_hook_registered_after_assert_fatal_adapter(assertion_run):
 def test_logger_output_not_in_system_log(assertion_run):
     """Fw::Logger output stays on the console: the adapter's line adds no system log entry"""
     assert assertion_run["dump"].count(ASSERT_TEXT) == 1
-    # The only FATAL text of the system log is the trace of FPrimeCfs.CfsFatalHandler: the
-    # FATAL event text, which Fw::Logger and EVS print on the console, adds no entry
+    # The only FATAL text of the system log is what FPrimeCfs.CfsFatalHandler writes: no other
+    # text of the FATAL adds an entry
     fatal_lines = [line for line in assertion_run["dump"].splitlines() if "FATAL" in line]
     for line in fatal_lines:
-        assert re.search(ENTRY_TIME + f"({FATAL_TRACE}|{FATAL_RETURNED})$", line), f"Unexpected system log entry: {line}"
+        assert re.fullmatch(ENTRY_TIME + f"({FATAL_TRACE}|{FATAL_RETURNED})", line), f"Unexpected system log entry: {line}"
 
 
 def test_assert_stops_only_application(assertion_run):
@@ -225,10 +231,26 @@ def test_assert_stops_only_application(assertion_run):
     # In the system log the assertion text comes first, then the trace of the FATAL handler,
     # then the exit request ES records
     text = re.search(ENTRY_TIME + re.escape(ASSERT_TEXT), dump)
-    trace = re.search(ENTRY_TIME + FATAL_TRACE, dump)
-    request = re.search(ENTRY_TIME + re.escape(EXIT_REQUESTED), dump)
-    assert text and trace and request, f"Expected the assertion, the FATAL trace and the exit request in:\n{dump}"
-    assert text.start() < trace.start() < request.start()
+    assert text, f"Expected the assertion in:\n{dump}"
+    after = dump[text.end() :]
+    request = re.search(ENTRY_TIME + re.escape(EXIT_REQUESTED), after)
+    assert request, f"Expected the exit request after the assertion in:\n{dump}"
+    # Exactly one FATAL is handled between the assertion and the exit request, and no exit returned
+    traces = re.findall(FATAL_TRACE, after[: request.start()])
+    assert len(traces) == 1, f"Expected one FATAL trace between the assertion and the exit request in:\n{dump}"
+    assert not re.search(FATAL_RETURNED, after[: request.start()])
+    # After the exit request: nothing from the handler, or the one assertion the injection
+    # causes (module docstring), whose FATAL the handler traces once and whose exit returns once
+    late = after[request.end() :]
+    late_traces = re.findall(FATAL_TRACE, late)
+    late_returns = re.findall(FATAL_RETURNED, late)
+    teardown_asserts = re.findall(TEARDOWN_ASSERT, console)
+    assert len(teardown_asserts) <= 1, f"More than one assertion during the exit:\n{console[-3000:]}"
+    assert len(late_traces) == len(teardown_asserts), f"Unexpected FATAL trace after the exit request in:\n{dump}"
+    assert len(late_returns) == len(teardown_asserts), f"Unexpected returned exit after the exit request in:\n{dump}"
+    # No assertion other than the injected one and that one
+    others = [a for a in re.findall(r'^Assert: .*$', console, re.MULTILINE) if ASSERT_TEXT not in a and not re.match(TEARDOWN_ASSERT, a)]
+    assert not others, f"Unexpected assertion: {others}"
     # ES wrote the dump after the exit completed, so ES still runs commands; the process did
     # not end or restart
     for pattern in PROCESS_ENDED:
