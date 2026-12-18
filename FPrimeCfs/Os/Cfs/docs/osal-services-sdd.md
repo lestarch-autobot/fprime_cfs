@@ -375,9 +375,10 @@ every cFS application in the process, so add the F Prime need to what cFE and
 the other applications use.
 
 The reference deployment (`fprime_cfs_reference`), with every implementation
-of section 4.1 selected, uses 44 OSAL mutexes (27 created by F Prime, 17 by
-cFE and the other applications), 12 condition variables (all F Prime: 6
-queues) and no F Prime counting semaphore. These counts were read from the
+of section 4.1 selected, uses 48 OSAL mutexes (31 created by F Prime, 17 by
+cFE and the other applications), 14 condition variables (all F Prime: 7
+queues, one of them of the `FPrimeCfs.TblPrmDb` instance) and no F Prime
+counting semaphore. These counts were read from the
 OSAL object tables of a running reference deployment, where F Prime objects
 are the ones named `FpMut_`, `FpCnd_` and `FpSem_`. With
 the OSAL defaults of 20 mutexes and 4 condition variables it asserts while
