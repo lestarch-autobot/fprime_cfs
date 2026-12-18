@@ -3,6 +3,8 @@ register_fprime_module(
         "${CMAKE_CURRENT_LIST_DIR}/CfsFatalHandler.fpp"
     SOURCES
         "${CMAKE_CURRENT_LIST_DIR}/CfsFatalHandler.cpp"
+    DEPENDS
+        FPrimeCfs_CfsSysLog
 )
 
 if (TARGET core_api)

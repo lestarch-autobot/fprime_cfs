@@ -25,6 +25,10 @@ typedef uint32 CFE_ES_AppId_t;
 #define CFE_ES_ERR_RESOURCEID_NOT_VALID ((CFE_Status_t)0xc4000001)
 #define CFE_ES_ERR_SYS_LOG_FULL ((CFE_Status_t)0xc4000006)
 
+/* Same value as the reference mission configuration; sizes the entries of
+ * FPrimeCfs::CfsSysLog, through which the component writes */
+#define CFE_MISSION_EVS_MAX_MESSAGE_LENGTH 122
+
 /* Values match CFE_ES_RunStatus_Enum_t */
 #define CFE_ES_RunStatus_APP_RUN (1)
 #define CFE_ES_RunStatus_APP_EXIT (2)

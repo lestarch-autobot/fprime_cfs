@@ -5,6 +5,7 @@
 
 #include "FPrimeCfs/CfsFatalHandler/CfsFatalHandler.hpp"
 #include <cinttypes>
+#include "FPrimeCfs/CfsSysLog/CfsSysLog.hpp"
 #include "Fw/Types/String.hpp"
 
 // Some cFE versions (e.g. draco) use compound literals in inline functions,
@@ -12,7 +13,7 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
 extern "C" {
-#include "cfe.h"  // for CFE_ES_ExitApp, CFE_ES_WriteToSysLog, OS_TaskDelay
+#include "cfe.h"  // for CFE_ES_ExitApp, OS_TaskDelay
 }
 #pragma GCC diagnostic pop
 
@@ -57,8 +58,7 @@ void CfsFatalHandler ::FatalReceive_handler(FwIndexType portNum, FwEventIdType I
 // ----------------------------------------------------------------------
 
 void CfsFatalHandler ::writeSysLog(const Fw::ConstStringBase& message) {
-    // A failed write has no other place to be reported, and must not stop the exit
-    (void)CFE_ES_WriteToSysLog("%s", message.toChar());
+    FPrimeCfs::CfsSysLog::write(message);
 }
 
 bool CfsFatalHandler ::callerIsHostingApplicationTask() {

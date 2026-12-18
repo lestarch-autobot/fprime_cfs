@@ -43,10 +43,9 @@ class CfsFatalHandler final : public CfsFatalHandlerComponentBase {
     // Helper functions
     // ----------------------------------------------------------------------
 
-    //! Write one line to the cFE ES system log. The single call site of the
-    //! system-log API in this component; same signature as
-    //! FPrimeCfs::CfsSysLog::write (a separate change, not in this tree yet),
-    //! which is to replace its body.
+    //! Write one line to the cFE ES system log through
+    //! FPrimeCfs::CfsSysLog::write. The single call site of the system-log
+    //! writer in this component.
     static void writeSysLog(const Fw::ConstStringBase& message  //!< The line, ending in a newline
     );
 
