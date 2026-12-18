@@ -18,7 +18,7 @@ using TblPrmDbLayout::SLOT_VALUE_SIZE;
 
 static_assert(sizeof(TblPrmDbTable) <= CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE,
               "The parameter table exceeds CFE_PLATFORM_TBL_MAX_DBL_TABLE_SIZE: lower "
-              "TBL_PRM_DB_SLOT_CAPACITY || "
+              "TBL_PRM_DB_SLOT_CAPACITY or "
               "TBL_PRM_DB_SLOT_VALUE_SIZE");
 static_assert(sizeof(CFE_Status_t) == sizeof(I32), "CFE_Status_t must be reportable as I32");
 
@@ -270,7 +270,7 @@ void TblPrmDb::setPrm_handler(FwIndexType portNum, FwPrmIdType id, Fw::ParamBuff
 // ----------------------------------------------------------------------
 
 bool TblPrmDb::findViolation(const TblPrmDbTable& table, TblPrmDb_TableRule& rule) {
-    if ((table.slotCapacity != SLOT_CAPACITY) || (table.slotValueSize != SLOT_VALUE_SIZE) or
+    if ((table.slotCapacity != SLOT_CAPACITY) || (table.slotValueSize != SLOT_VALUE_SIZE) ||
         (table.idSize != sizeof(FwPrmIdType))) {
         rule = TblPrmDb_TableRule::V0_LAYOUT;
         return true;

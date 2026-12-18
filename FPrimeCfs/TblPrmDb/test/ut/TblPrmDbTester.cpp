@@ -563,6 +563,29 @@ void TblPrmDbTester::testSetupErrors() {
         ASSERT_EQ(tester.eventHistory_TableServiceError->at(0).status, CFE_TBL_ERR_NO_ACCESS);
         tester.expectState(TblPrmDb_TableState::EMPTY);
     }
+    // The address is lost after the recovered contents are loaded again, then obtained by a later tick
+    {
+        TblPrmDbTester tester;
+        CfeTblStub::State& stub = CfeTblStub::state();
+        stub.registerStatus = CFE_TBL_INFO_RECOVERED_TBL;
+        stub.cds = CfeTblStub::emptyImage();
+        putSlot(stub.cds, 0, ID_A, 0x55, 3);
+        stub.getAddressFailCall = 2;
+        tester.component.setup();
+        ASSERT_EQ(stub.reloadCount, 1U);
+        ASSERT_EQ(tester.eventHistory_TableServiceError->size(), 1U);
+        ASSERT_EQ(tester.eventHistory_TableServiceError->at(0).call, TblPrmDb_TableCall::SETUP_GET_ADDRESS);
+        ASSERT_EQ(tester.eventHistory_TableServiceError->at(0).status, CFE_TBL_ERR_NO_ACCESS);
+        // The table was recovered, so the load is announced; no table is served
+        ASSERT_EQ(tester.eventHistory_TableLoaded->size(), 1U);
+        ASSERT_EQ(tester.eventHistory_TableLoaded->at(0).source, TblPrmDb_TableSource::RECOVERED);
+        tester.expectState(TblPrmDb_TableState::NOT_LOADED);
+        Fw::ParamBuffer val;
+        ASSERT_EQ(tester.get(ID_A, val), Fw::ParamValid::INVALID);
+        tester.tick();
+        tester.expectState(TblPrmDb_TableState::RECOVERED);
+        tester.expectValue(ID_A, 0x55, 3);
+    }
     // Recovered contents that cannot be loaded again are still served
     {
         TblPrmDbTester tester;

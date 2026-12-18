@@ -27,6 +27,7 @@ struct State {
     CFE_Status_t loadAddressStatus;
     CFE_Status_t reloadStatus;  //!< Load of the active table's own contents
     CFE_Status_t getAddressStatus;
+    U32 getAddressFailCall;  //!< Number of the one CFE_TBL_GetAddress call that fails; 0 for none
     CFE_Status_t releaseStatus;
     CFE_Status_t modifiedStatus;
     CFE_Status_t getStatusStatus;

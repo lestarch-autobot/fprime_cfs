@@ -123,6 +123,9 @@ extern "C" CFE_Status_t CFE_TBL_GetAddress(void** TblPtr, CFE_TBL_Handle_t TblHa
     CfeTblStub::checkHandle(TblHandle);
     s.getAddressCount++;
     *TblPtr = nullptr;
+    if (s.getAddressCount == s.getAddressFailCall) {
+        return CFE_TBL_ERR_NO_ACCESS;
+    }
     if (s.getAddressStatus < CFE_SUCCESS) {
         return s.getAddressStatus;
     }
