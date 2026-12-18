@@ -384,12 +384,14 @@ cFS build hosting an F Prime application that includes `CfsCore` (the
 `fprime_cfs_reference` deployment; `CFS_EXE_DIR` names its executable
 directory). No ground command fails an `FW_ASSERT`, so the test starts cFS
 under gdb, calls `Fw::SwAssert` on the `CfsCore.cmdDisp` task, sends the ES
-`WRITE_SYSLOG` command through CI_LAB and reads the dump file. A gdb
-breakpoint holds the asserting task at `Svc.FatalHandler`, which would
-otherwise abort the process one second later.
+`WRITE_SYSLOG` command through CI_LAB and reads the dump file. The
+assertion's FATAL makes `FPrimeCfs.CfsFatalHandler` stop the application; the
+test sends the dump command after ES reports the end of that exit, so the dump
+also shows that cFS keeps running.
 
 | Test | Requirements |
 |---|---|
 | `test_assert_text_in_system_log_dump` | 016 |
 | `test_hook_registered_after_assert_fatal_adapter` | 017 |
-| `test_logger_output_not_in_system_log` | none; `Fw::Logger` output adds no system log entry |
+| `test_logger_output_not_in_system_log` | none; `Fw::Logger` output adds no system log entry: the only FATAL text is the `CfsFatalHandler` trace |
+| `test_assert_stops_only_application` | none; assertion text, FATAL trace and ES exit request are in the dump in that order, and the cFS process keeps running |

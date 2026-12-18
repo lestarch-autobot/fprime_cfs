@@ -208,12 +208,19 @@ TEST_F(CfsSysLogTester, FwAssertReachesHook) {
     reinstall(&this->m_recorder);
     const FwAssertArgType value = 5;
     FW_ASSERT(value == 6, value);
-    ASSERT_EQ(texts().size(), 1U);
+    // The text holds the path of this file, so its length depends on where the sources are
+    // checked out: a long path spreads the text over more than one entry
+    std::string text;
+    for (const std::string& entry : texts()) {
+        text += entry;
+    }
+    ASSERT_LE(text.size(), CAPACITY);
+    ASSERT_EQ(texts().size(), (text.size() + ENTRY - 1) / ENTRY);
     // File and line are those of the FW_ASSERT above; the text ends with its argument
-    ASSERT_EQ(texts()[0].find("Assert: "), 0U);
+    ASSERT_EQ(text.find("Assert: "), 0U);
     const std::string argument = std::to_string(value);
-    ASSERT_GE(texts()[0].size(), argument.size());
-    ASSERT_EQ(texts()[0].substr(texts()[0].size() - argument.size()), argument);
+    ASSERT_GE(text.size(), argument.size());
+    ASSERT_EQ(text.substr(text.size() - argument.size()), argument);
     ASSERT_EQ(this->m_recorder.calls, std::vector<std::string>({"report", "do"}));
 }
 

@@ -6,10 +6,14 @@ includes the CfsCore subtopology (the fprime_cfs_reference deployment).
 A failed FW_ASSERT cannot be commanded from the ground, so the test starts cFS under gdb
 and calls Fw::SwAssert on an F Prime task of the running application. It then dumps the ES
 system log with the ES WRITE_SYSLOG command, sent through CI_LAB, and reads the dump file.
-The Svc.FatalHandler of a stock CfsCore aborts the process one second after the FATAL; a
-gdb breakpoint holds the asserting task at that handler so the log can be dumped first.
-With a FATAL handler that leaves the process running the breakpoint is not found and not
-needed.
+The assertion becomes a FATAL event, and the FPrimeCfs.CfsFatalHandler of CfsCore stops the
+F Prime application only: the log is dumped after ES reports the end of that exit, so the
+dump also shows that cFS and ES keep running. The tests need a deployment whose CfsCore
+uses FPrimeCfs.CfsFatalHandler (the default of CfsCoreConfig).
+
+gdb interrupts the asserting task at an arbitrary point, usually while it waits on its
+queue. The teardown of the topology may then raise a second assertion on the main task of
+the application while ES deletes it; the tests accept its FATAL trace in the system log.
 
 Run with:
 
@@ -39,7 +43,15 @@ ASSERT_FILE = "CfsSysLogIntTest"
 ASSERT_LINE = 100000 + (int(time.time()) % 900000)
 ASSERT_TEXT = f'Assert: "{ASSERT_FILE}:{ASSERT_LINE}"'
 ASSERT_TASK = "CfsCore.cmdDisp"
-FATAL_HANDLER = "Svc::FatalHandlerComponentImpl::FatalReceive_handler"
+APP = "FPRIME_APP"
+# Lines FPrimeCfs.CfsFatalHandler writes to the system log; the first names the FATAL event
+FATAL_TRACE = r"CfsFatalHandler: FATAL 0x[0-9a-f]+ handled; requesting ES exit"
+FATAL_RETURNED = r"CfsFatalHandler: FATAL 0x[0-9a-f]+: CFE_ES_ExitApp returned"
+# ES messages of an application that ends through CFE_ES_ExitApp
+EXIT_REQUESTED = f"CFE_ES_ExitApp: Application {APP} called CFE_ES_ExitApp"
+EXIT_COMPLETED = f"Exit Application {APP} Completed."
+# Console lines of a cFS process that ended or restarted
+PROCESS_ENDED = (r"\[Inferior 1 \(process \d+\) exited", "Program terminated with signal", "CFE_PSP: Exiting cFE")
 
 CFE_ES_CMD_MID = 0x1806
 CFE_ES_WRITE_SYSLOG_CC = 11
@@ -139,7 +151,6 @@ def assertion_run(tmp_path_factory):
         cfs.gdb("info symbol (long)'FPrimeCfs::CfsSysLogAssertHook::s_hook'.m_earlier")
         earlier = cfs.wait_for(r"(\S*fatalAdapter\S*|No symbol matches \S+)", STEP_TIMEOUT_S, start=start).group(1)
 
-        cfs.gdb(f"break {FATAL_HANDLER}")
         cfs.gdb(f"thread find {ASSERT_TASK}")
         thread = cfs.wait_for(rf"Thread (\d+) has target name '{re.escape(ASSERT_TASK)}'", STEP_TIMEOUT_S).group(1)
         cfs.gdb(f"thread {thread}")
@@ -148,8 +159,14 @@ def assertion_run(tmp_path_factory):
         before = len(cfs.text())
         cfs.gdb(f"call (void)'Fw::SwAssert(char const*, unsigned long)'(\"{ASSERT_FILE}\", {ASSERT_LINE})")
         cfs.wait_for(ENTRY_TIME + re.escape(ASSERT_TEXT), STEP_TIMEOUT_S, start=before)
-        # Let the earlier hook's handling finish or reach the breakpoint
-        time.sleep(2)
+        # The FATAL handler requests the exit after one second; ES deletes the application at
+        # its next scan, one second later at most
+        exited = True
+        try:
+            cfs.wait_for(re.escape(EXIT_COMPLETED), STEP_TIMEOUT_S, start=before)
+        except AssertionError:
+            # Checked by test_assert_stops_only_application; the dump is still taken
+            exited = False
 
         name = f"/ram/{DUMP_NAME}".encode().ljust(CFE_MISSION_MAX_PATH_LEN, b"\0")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -162,6 +179,7 @@ def assertion_run(tmp_path_factory):
         yield {
             "registered": registered,
             "earlier": earlier,
+            "exited": exited,
             "console": cfs.text()[before:],
             "dump": dump.read_bytes().decode(errors="replace"),
         }
@@ -188,4 +206,31 @@ def test_hook_registered_after_assert_fatal_adapter(assertion_run):
 def test_logger_output_not_in_system_log(assertion_run):
     """Fw::Logger output stays on the console: the adapter's line adds no system log entry"""
     assert assertion_run["dump"].count(ASSERT_TEXT) == 1
-    assert "FATAL" not in assertion_run["dump"]
+    # The only FATAL text of the system log is the trace of FPrimeCfs.CfsFatalHandler: the
+    # FATAL event text, which Fw::Logger and EVS print on the console, adds no entry
+    fatal_lines = [line for line in assertion_run["dump"].splitlines() if "FATAL" in line]
+    for line in fatal_lines:
+        assert re.search(ENTRY_TIME + f"({FATAL_TRACE}|{FATAL_RETURNED})$", line), f"Unexpected system log entry: {line}"
+
+
+def test_assert_stops_only_application(assertion_run):
+    """The assertion ends as a FATAL that stops the F Prime application and leaves cFS running
+
+    Path: CfsSysLog hook -> Svc::AssertFatalAdapter -> FATAL event -> FPrimeCfs::CfsFatalHandler
+    -> CFE_ES_ExitApp.
+    """
+    console = assertion_run["console"]
+    dump = assertion_run["dump"]
+    assert assertion_run["exited"], f"ES did not complete the exit of {APP}; console:\n{console[-3000:]}"
+    # In the system log the assertion text comes first, then the trace of the FATAL handler,
+    # then the exit request ES records
+    text = re.search(ENTRY_TIME + re.escape(ASSERT_TEXT), dump)
+    trace = re.search(ENTRY_TIME + FATAL_TRACE, dump)
+    request = re.search(ENTRY_TIME + re.escape(EXIT_REQUESTED), dump)
+    assert text and trace and request, f"Expected the assertion, the FATAL trace and the exit request in:\n{dump}"
+    assert text.start() < trace.start() < request.start()
+    # ES wrote the dump after the exit completed, so ES still runs commands; the process did
+    # not end or restart
+    for pattern in PROCESS_ENDED:
+        assert not re.search(pattern, console), f"cFS ended: '{pattern}' in the console:\n{console[-3000:]}"
+    assert "CFE_ES_Main" not in console
