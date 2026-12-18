@@ -1,7 +1,8 @@
 # CI for the fprime_cfs library. Both jobs check out fprime_cfs_reference and overlay
 # this revision of fprime_cfs into it via fprime-actions/external-repository-setup:
 #   1. Build and run the unit tests for all fprime_cfs components
-#   2. Build the fprime_cfs_reference external project and run its GDS integration tests
+#   2. Build the fprime_cfs_reference external project, run the CfsSysLog integration tests
+#      against it (cFS under gdb) and run its GDS integration tests
 
 name: "CI"
 
@@ -66,6 +67,11 @@ jobs:
           make SIMULATION=native prep
           make
           make install
+      - name: "Run CfsSysLog Integration Tests"
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends gdb
+          CFS_EXE_DIR="${{ github.workspace }}/build-artifacts/exe/cpu1" \
+            pytest libs/fprime_cfs/FPrimeCfs/CfsSysLog/test/int/cfs_syslog_integration_test.py
       - name: "Run Integration Tests"
         uses: nasa/fprime-actions/run-integration-tests@devel
         with:
