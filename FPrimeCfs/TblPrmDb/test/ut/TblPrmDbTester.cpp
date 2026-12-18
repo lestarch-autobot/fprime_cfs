@@ -89,6 +89,9 @@ void TblPrmDbTester::putSlot(TblPrmDbTable& table, U32 index, FwPrmIdType id, U8
 }
 
 void TblPrmDbTester::stageActivation(const TblPrmDbTable& image) {
+    // As cFE: a ground load is refused while an address locks the inactive buffer
+    const CfeTblStub::State& stub = CfeTblStub::state();
+    ASSERT_FALSE((stub.addressHeld > 0) && (stub.lockedIndex != stub.activeIndex));
     CfeTblStub::state().staged = image;
     CfeTblStub::state().updatePending = true;
 }

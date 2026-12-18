@@ -85,6 +85,8 @@ extern "C" CFE_Status_t CFE_TBL_Register(CFE_TBL_Handle_t* TblHandlePtr,
         s.loaded = true;
         // As cFE 7.0.1: the recovery records no content size
         s.sizeRecorded = false;
+        // As cFE: the recovery notifies the access descriptor of an update
+        s.updated = true;
     }
     return s.registerStatus;
 }
