@@ -812,7 +812,7 @@ int32 OS_mkdir(const char* path, uint32 access) {
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const std::string name = resolved(path);
-    const auto found = lookup(f, path);
+    const auto found = f.nodes.find(name);
     if (found != f.nodes.end()) {
         return found->second.directory ? OS_SUCCESS : OS_ERROR;
     }

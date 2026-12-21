@@ -248,6 +248,9 @@ fs RENAME /cf/probe/m /cf/probe/x/ -> OTHER_ERROR 0
 diropen /cf/probe/m/ READ -> DOESNT_EXIST
 open /cf/probe/m/ OPEN_READ -> DOESNT_EXIST
 open /cf/probe/x/ OPEN_CREATE -> OTHER_ERROR
+fs CREATE_DIRECTORY /cf/probe/m/ -> OTHER_ERROR 0
+fs CREATE_DIRECTORY_EXCLUSIVE /cf/probe/m/ -> OTHER_ERROR 0
+diropen /cf/probe/m/ CREATE_IF_MISSING -> OTHER_ERROR
 fs GET_PATH_TYPE /cf/probe/m -> OP_OK 0
 fs GET_PATH_TYPE /cf/probe/x -> DOESNT_EXIST 3
 open /cf/probe/e/ OPEN_READ -> OP_OK
