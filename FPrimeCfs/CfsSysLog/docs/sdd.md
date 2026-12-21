@@ -214,7 +214,7 @@ Changes outside the module:
 | `FPrimeCfs/Subtopologies/CfsCore/SubtopologyTopologyDefs.hpp` | Includes `FPrimeCfs/CfsSysLog/CfsSysLogAssertHook.hpp` |
 | `FPrimeCfs/Subtopologies/CfsCore/CMakeLists.txt` | Depends on `FPrimeCfs_CfsSysLog` |
 | `config/FPrimeCfsConfig/CMakeLists.txt` | Registers `CfsSysLogCfg.hpp` as a configuration header |
-| `.github/workflows/ci.yml` | Installs gdb and runs `test/int/cfs_syslog_integration_test.py` against the reference deployment |
+| `.github/workflows/ci.yml` | Runs the integration tests of the reference deployment, which include `test/int/cfs_syslog_integration_test.py` |
 | `README.md` | Lists the library |
 | `FPrimeCfs/Subtopologies/CfsCore/docs/sdd.md` | States that `fatalAdapter` installs the hook |
 | `.gitignore` | Ignores Python bytecode caches |
@@ -380,18 +380,21 @@ REQ-CFSSYSLOG-012 and REQ-CFSSYSLOG-019 are verified by inspection of
 `CfsSysLog.hpp` and `CfsSysLogCfg.hpp`.
 
 Integration tests, `test/int/cfs_syslog_integration_test.py`, run against a
-cFS build hosting an F Prime application that includes `CfsCore` (the
-`fprime_cfs_reference` deployment; `CFS_EXE_DIR` names its executable
-directory). No ground command fails an `FW_ASSERT`, so the test starts cFS
-under gdb, calls `Fw::SwAssert` on the `CfsCore.cmdDisp` task, sends the ES
-`WRITE_SYSLOG` command through CI_LAB and reads the dump file. The
-assertion's FATAL makes `FPrimeCfs.CfsFatalHandler` stop the application; the
-test sends the dump command after ES reports the end of that exit, so the dump
-also shows that cFS keeps running.
+running cFS system hosting an F Prime application that includes `CfsCore`,
+on the stock F Prime GDS integration test API (`fprime_test_api`). They need a
+command that fails an `FW_ASSERT` with one `U32` argument:
+`FPrimeApp.fatalTrigger.TRIGGER_ASSERT` of the `fprime_cfs_reference`
+deployment, whose `test/int/test_cfs_syslog.py` runs these tests and starts
+the application again afterwards. The test commands the assertion, sends the
+ES `WRITE_SYSLOG` command through CI_LAB and reads the dump file and the cFS
+console output, neither of which the test API sees. The assertion's FATAL
+makes `FPrimeCfs.CfsFatalHandler` stop the application; the test sends the
+dump command after ES reports the end of that exit, so the dump also shows
+that cFS keeps running.
 
 | Test | Requirements |
 |---|---|
 | `test_assert_text_in_system_log_dump` | 016 |
-| `test_hook_registered_after_assert_fatal_adapter` | 017 |
+| `test_hook_forwards_to_assert_fatal_adapter` | 017; shown by behavior: the system log entry (the hook was the registered one), and the adapter's console line and `AF_ASSERT_1` FATAL event with the commanded argument (the hook forwarded). The test does not read the hook pointers of the process |
 | `test_logger_output_not_in_system_log` | none; `Fw::Logger` output adds no system log entry: the only FATAL text is the `CfsFatalHandler` trace |
-| `test_assert_stops_only_application` | none; assertion text, exactly one FATAL trace and the ES exit request are in the dump in that order, and the cFS process keeps running. gdb injects the assertion into a task waiting on its queue; during the exit that task gives the queue mutex ES already deleted, and `Os::Mutex` asserts. The test allows that one assertion with its FATAL trace and returned-exit line after the exit request, and nothing else. Its text is not in the system log: it is nested (section on the nested assertion), the task's first assertion never having left `reportAssert`. A commanded FATAL shows no such assertion |
+| `test_assert_stops_only_application` | none; assertion text, exactly one FATAL trace and the ES exit request are in the dump in that order, nothing from the FATAL handler follows the exit request, no other assertion is on the console, and the cFS process keeps its process ID |

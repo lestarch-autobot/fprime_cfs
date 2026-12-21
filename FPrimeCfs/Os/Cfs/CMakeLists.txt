@@ -74,6 +74,7 @@ register_fprime_ut(
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CfsOsalTestMain.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CfsFileTests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CfsFileSystemTests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/test/ut/CfsFileScenarioTests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CfsDirectoryTests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CfsSyncTests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/test/ut/CfsRawTimeTests.cpp"
@@ -91,6 +92,11 @@ register_fprime_ut(
     Os_Console_Cfs_Implementation
 )
 # The suite runs in about a second; a hang is a failure
+if (TARGET FPrimeCfs_Os_Cfs_Osal_ut_exe)
+    # The file services scenario, also run on the real OSAL by the reference deployment
+    target_compile_definitions(FPrimeCfs_Os_Cfs_Osal_ut_exe PRIVATE
+        OSAL_FILE_SCENARIO="${CMAKE_CURRENT_LIST_DIR}/test/osal-file-scenario.txt")
+endif()
 if (TEST FPrimeCfs_Os_Cfs_Osal_ut_exe)
     set_tests_properties(FPrimeCfs_Os_Cfs_Osal_ut_exe PROPERTIES TIMEOUT 300)
 endif()

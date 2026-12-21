@@ -35,6 +35,7 @@ struct OpenFile {
 };
 
 struct OpenDir {
+    std::string path;
     std::vector<std::string> entries;
     size_t next;
 };
@@ -61,6 +62,7 @@ struct Fake {
     std::map<uint32, std::string> idNames[OsalStub::NUM_OBJECT_TYPES];
     uint32 nextId;
     uint32 lastFileSerial;
+    uint32 lastUnlinked;
     size_t maxTransfer;
     size_t capacity;
     std::map<std::string, Node> nodes;
@@ -135,6 +137,42 @@ std::string parentOf(const std::string& path) {
 std::string volumeOf(const std::string& path) {
     const size_t slash = path.find('/', 1);
     return (slash == std::string::npos) ? path : path.substr(0, slash);
+}
+
+// Path as the host file system resolves it: without trailing slashes
+std::string resolved(const char* path) {
+    std::string text(path);
+    while (text.size() > 1 && text.back() == '/') {
+        text.pop_back();
+    }
+    return text;
+}
+
+// Key in Fake::nodes of the content of a file removed while open: as unlink(2), the content lives until the last
+// close. The key is no path on a volume, so that no call finds it by name.
+const char* const UNLINKED_PREFIX = "unlinked:";
+
+bool isUnlinked(const std::string& key) {
+    return key.compare(0, std::strlen(UNLINKED_PREFIX), UNLINKED_PREFIX) == 0;
+}
+
+// Entries of a directory as readdir reports them. The order is not defined: `.` follows the first entry and `..`
+// comes last
+std::vector<std::string> entriesOf(const Fake& f, const std::string& path) {
+    std::vector<std::string> entries;
+    for (const auto& node : f.nodes) {
+        if (node.first != path && parentOf(node.first) == path) {
+            entries.push_back(node.first.substr(node.first.find_last_of('/') + 1));
+            if (entries.size() == 1) {
+                entries.push_back(".");
+            }
+        }
+    }
+    if (entries.empty()) {
+        entries.push_back(".");
+    }
+    entries.push_back("..");
+    return entries;
 }
 
 bool hasChildren(const Fake& f, const std::string& path) {
@@ -235,6 +273,7 @@ void reset() {
     f.initialized = true;
     f.nextId = 0x10001;
     f.lastFileSerial = 0;
+    f.lastUnlinked = 0;
     f.maxTransfer = 0;
     f.capacity = static_cast<size_t>(-1);
     f.nodes.clear();
@@ -480,7 +519,18 @@ int32 OS_close(osal_id_t filedes) {
     }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
-    f.files.erase(filedes);
+    const auto file = f.files.find(filedes);
+    if (file != f.files.end()) {
+        const std::string key = file->second.path;
+        f.files.erase(file);
+        bool open = false;
+        for (const auto& other : f.files) {
+            open = open || (other.second.path == key);
+        }
+        if (isUnlinked(key) && !open) {
+            f.nodes.erase(key);
+        }
+    }
     return deleteObject(f, OsalStub::FILE_OBJECT, filedes);
 }
 
@@ -570,6 +620,11 @@ int32 OS_lseek(osal_id_t filedes, osal_offset_t offset, uint32 whence) {
     if (whence == OS_SEEK_CUR) {
         base = static_cast<long>(file->second.position);
     } else if (whence == OS_SEEK_END) {
+        // As lseek(2) on Linux: the end of a directory is no offset the POSIX OSAL can return (ext4 reports the
+        // largest offset, tmpfs fails with EINVAL)
+        if (f.nodes[file->second.path].directory) {
+            return OS_ERROR;
+        }
         base = static_cast<long>(f.nodes[file->second.path].content.size());
     }
     const long target = base + offset;
@@ -611,7 +666,7 @@ int32 OS_stat(const char* path, os_fstat_t* filestats) {
     }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
-    const auto found = f.nodes.find(path);
+    const auto found = f.nodes.find(resolved(path));
     if (found == f.nodes.end()) {
         return OS_ERROR;
     }
@@ -636,6 +691,18 @@ int32 OS_remove(const char* path) {
     if (found == f.nodes.end() || (found->second.directory && hasChildren(f, path))) {
         return OS_ERROR;
     }
+    // As unlink(2): open files keep the content
+    std::string unlinked;
+    for (auto& file : f.files) {
+        if (file.second.path == path) {
+            if (unlinked.empty()) {
+                f.lastUnlinked++;
+                unlinked = UNLINKED_PREFIX + std::to_string(f.lastUnlinked);
+                f.nodes[unlinked] = found->second;
+            }
+            file.second.path = unlinked;
+        }
+    }
     f.nodes.erase(found);
     return OS_SUCCESS;
 }
@@ -651,14 +718,48 @@ int32 OS_rename(const char* old_filename, const char* new_filename) {
     }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
-    const auto found = f.nodes.find(old_filename);
-    if (found == f.nodes.end() || volumeOf(old_filename) != volumeOf(new_filename) ||
-        f.nodes.count(parentOf(new_filename)) == 0) {
+    const std::string source = resolved(old_filename);
+    const std::string destination = resolved(new_filename);
+    const auto found = f.nodes.find(source);
+    const auto parent = f.nodes.find(parentOf(destination));
+    if (found == f.nodes.end() || volumeOf(source) != volumeOf(destination) || parent == f.nodes.end() ||
+        !parent->second.directory) {
         return OS_ERROR;
     }
-    const Node node = found->second;
-    f.nodes.erase(found);
-    f.nodes[new_filename] = node;
+    if (source == destination) {
+        return OS_SUCCESS;
+    }
+    // As rename(2): replaces a file by a file and an empty directory by a directory, nothing else; a directory
+    // does not move into itself
+    const auto replaced = f.nodes.find(destination);
+    if (replaced != f.nodes.end() &&
+        (replaced->second.directory != found->second.directory || hasChildren(f, destination))) {
+        return OS_ERROR;
+    }
+    if (destination.compare(0, source.size() + 1, source + "/") == 0) {
+        return OS_ERROR;
+    }
+    // The node moves, and with a directory everything below it
+    std::map<std::string, Node> moved;
+    for (auto node = f.nodes.begin(); node != f.nodes.end();) {
+        const bool below = node->first.compare(0, source.size() + 1, source + "/") == 0;
+        if (node->first == source || below) {
+            moved[destination + node->first.substr(source.size())] = node->second;
+            node = f.nodes.erase(node);
+        } else {
+            ++node;
+        }
+    }
+    for (const auto& node : moved) {
+        f.nodes[node.first] = node.second;
+    }
+    // Open files follow their file
+    for (auto& file : f.files) {
+        const bool below = file.second.path.compare(0, source.size() + 1, source + "/") == 0;
+        if (file.second.path == source || below) {
+            file.second.path = destination + file.second.path.substr(source.size());
+        }
+    }
     return OS_SUCCESS;
 }
 
@@ -676,15 +777,16 @@ int32 OS_mkdir(const char* path, uint32 access) {
     }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
-    const auto found = f.nodes.find(path);
+    const std::string name = resolved(path);
+    const auto found = f.nodes.find(name);
     if (found != f.nodes.end()) {
         return found->second.directory ? OS_SUCCESS : OS_ERROR;
     }
-    const auto parent = f.nodes.find(parentOf(path));
+    const auto parent = f.nodes.find(parentOf(name));
     if (parent == f.nodes.end() || !parent->second.directory) {
         return OS_ERROR;
     }
-    f.nodes[path] = Node{true, ""};
+    f.nodes[name] = Node{true, ""};
     return OS_SUCCESS;
 }
 
@@ -698,8 +800,9 @@ int32 OS_rmdir(const char* path) {
     }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
-    const auto found = f.nodes.find(path);
-    if (found == f.nodes.end() || !found->second.directory || hasChildren(f, path)) {
+    const std::string name = resolved(path);
+    const auto found = f.nodes.find(name);
+    if (found == f.nodes.end() || !found->second.directory || hasChildren(f, name)) {
         return OS_ERROR;
     }
     f.nodes.erase(found);
@@ -716,7 +819,8 @@ int32 OS_DirectoryOpen(osal_id_t* dir_id, const char* path) {
     }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
-    const auto found = f.nodes.find(path);
+    const std::string name = resolved(path);
+    const auto found = f.nodes.find(name);
     if (found == f.nodes.end() || !found->second.directory) {
         return OS_ERROR;
     }
@@ -726,20 +830,9 @@ int32 OS_DirectoryOpen(osal_id_t* dir_id, const char* path) {
         return status;
     }
     OpenDir dir;
+    dir.path = name;
     dir.next = 0;
-    // readdir order is not defined: `.` follows the first entry and `..` comes last
-    for (const auto& node : f.nodes) {
-        if (node.first != path && parentOf(node.first) == path) {
-            dir.entries.push_back(node.first.substr(node.first.find_last_of('/') + 1));
-            if (dir.entries.size() == 1) {
-                dir.entries.push_back(".");
-            }
-        }
-    }
-    if (dir.entries.empty()) {
-        dir.entries.push_back(".");
-    }
-    dir.entries.push_back("..");
+    dir.entries = entriesOf(f, name);
     f.dirs[id] = dir;
     *dir_id = id;
     return OS_SUCCESS;
@@ -767,6 +860,8 @@ int32 OS_DirectoryRewind(osal_id_t dir_id) {
     if (dir == f.dirs.end()) {
         return OS_ERR_INVALID_ID;
     }
+    // As rewinddir(3): the directory is read anew
+    dir->second.entries = entriesOf(f, dir->second.path);
     dir->second.next = 0;
     return OS_SUCCESS;
 }

@@ -402,13 +402,30 @@ returns `OS_FS_ERR_PATH_INVALID`). A file id is the stream object type and a
 in OSAL. It does not model the console buffer
 dropping output. Its blocking calls
 give up after 10 s, so a lost wake-up fails a test instead of hanging it, and
-the test has a CTest timeout. The real
-OSAL is exercised only by the reference deployment, whose topology uses
-mutexes, condition variables, raw time and the console but no counting
-semaphore, file or directory. It offers
+the test has a CTest timeout. It offers
 failure injection per call, object limits and call counts. The tests
 instantiate the `Cfs<Service>` classes directly, because a unit-test build
 selects F Prime's `Os::Ut` wrappers for `Os::<Service>`.
+
+The real OSAL is exercised by the reference deployment. Its topology uses
+mutexes, condition variables, raw time and the console, and, through
+`Svc.FileManager` and the test-support component `FPrimeApp::OsalProbe`, files,
+directories and the file system; it uses no counting semaphore.
+
+The fake and the POSIX OSAL are held to the same file, directory and file
+system results by one scenario file, `test/osal-file-scenario.txt`: single
+`Os::File`, `Os::Directory` and `Os::FileSystem` calls, each with the result
+recorded on the POSIX OSAL of the running reference deployment (`/cf` on
+ext4, `/ram` on tmpfs). The integration test
+`test/int/test_osal_file_services.py` of `fprime_cfs_reference` runs the file
+on the running system; `test/ut/CfsFileScenarioTests.cpp` runs it on the fake,
+through `Os::File`, `Os::Directory` and `Os::FileSystem` bound to the
+`Cfs<Service>` classes. A difference fails the one or the other. The scenario
+covers every open mode, read, write, seek, size and position, directory
+creation, listing, rewind and removal, rename and move within a volume and
+between `/cf` and `/ram`, copy, append, removal, sizes, path types and the
+`OS_stat` probe results of Tables 1 to 3. It does not cover a full volume,
+permissions, or `preallocate`.
 
 ## 5. Decisions
 

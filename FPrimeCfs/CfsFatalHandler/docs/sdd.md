@@ -143,7 +143,7 @@ sequenceDiagram
 | Returned ES exit | `CFE_ES_ExitApp` does not return for a task of an external application | Defensive path that cFE `c5fb2b4d` cannot reach; shown by unit test against a stub only. If it returns on a task of the hosting application, that task is held and never released, with any guarded-port lock it holds and, if it is a rate-group task, that rate group. The status of the hold delay is ignored, as in the hold loop of `CFE_ES_ExitApp`: if `OS_TaskDelay` fails, the hold is a busy loop at the priority of that task |
 | FATAL on a task of another application | `Svc.FatalHandler` never returns to the announcing task | `CFE_ES_ExitApp` returns for a cFE core task, for example the ES background task running the hosting application's task delete handler; the handler then returns so that ES keeps running, and the hosting application is not stopped by that FATAL; the same holds for a task ES cannot resolve. By inspection of cFE `c5fb2b4d`: that core task is delayed 1000 ms, ES writes "Cannot Exit CORE Application" and returns (`cfe_es_api.c`), and the run status it set has no effect, as the ES application scan acts on external applications only (`cfe_es_apps.c`). This needs `FW_ASSERTIONS_ALWAYS_ABORT` off (the default); with it on, an assert on such a task ends the cFS process |
 | `Os::Task` implementation | `Svc.FatalHandler` ends the process from any thread | Stops the application only when F Prime tasks are ES child tasks (`Os_Task_Cfs`); see Configuration and Setup |
-| Recovery | The process ends | The application stays deleted. Restarting cFS brings it back; a restart through the ES start-application command is not tested |
+| Recovery | The process ends | The application stays deleted. Restarting cFS brings it back, and so does the ES start-application command (`CFE_ES_START_APP_CC`); the ES restart-application command is rejected, the application record being deleted |
 
 | Failure | Owner |
 |---|---|
@@ -181,15 +181,26 @@ process kept its process ID and `RAW_COMMANDER` kept sending. The FATAL event is
 the handler runs inside the event's `Log` port call and does not return, so the text port that feeds
 `FPrimeCfs.EvsMirror` is never called for it.
 
-Observed in the CfsSysLog integration test (assertion injected with gdb into a task waiting on its queue):
-a second FATAL was announced during the ES clean-up by that task, whose ES task record was already
-deleted. `CFE_ES_ExitApp` returned for it after its 1000 ms delay, the handler wrote the returned-exit
-line and returned (the unresolved-task case of section 6), and the clean-up completed. ES also logged
-`CFE_ES_GetTaskInfo: Task ID Not Active` once per child task during the clean-up.
+Observed in the CfsSysLog integration test (assertion commanded with `FPrimeApp.fatalTrigger.TRIGGER_ASSERT`
+on the command dispatcher task): the same sequence as for the commanded FATAL, with the assertion text
+before the FATAL trace, and no second assertion or FATAL during the ES clean-up.
+
+Observed once, with an assertion injected by a debugger into a task waiting on its queue (not a test of
+this repository): a second FATAL was announced during the ES clean-up by that task, whose ES task record
+was already deleted. `CFE_ES_ExitApp` returned for it after its 1000 ms delay, the handler wrote the
+returned-exit line and returned (the unresolved-task case of section 6), and the clean-up completed. No
+`FW_ASSERT` of flight code can be at that point of a queue wait.
+
+Observed in the ES restart integration test of the reference deployment (`test/int/test_es_restart.py`):
+after the exit ES has no record of the application, so `CFE_ES_RESTART_APP_CC` is rejected
+(`GetAppIDByName failed. RC = 0xC4000002`) and `CFE_ES_START_APP_CC` loads and starts it again. Four
+FATAL and start cycles left the number of OSAL objects of every type unchanged. A start is a new load of
+the application only when the deployment is built without `STB_GNU_UNIQUE` symbols (`-fno-gnu-unique`,
+set by this library's `CMakeLists.txt`): with them the dynamic loader keeps the shared object mapped and
+the started application finds the static objects of the previous run still constructed.
 
 Not shown by any test: a FATAL on the main task of the hosting application; the effect on ES of
-`CFE_ES_ExitApp` returning on a core task (inspection, section 6); a restart of the application through
-ES after a FATAL; the liveness of each cFS application other than
+`CFE_ES_ExitApp` returning on a core task (inspection, section 6); the liveness of each cFS application other than
 `raw_commander` after the FATAL; the hold of REQ-CfsFatalHandler-006 against cFE (unit test with
 a stub only, as cFE `c5fb2b4d` does not return from `CFE_ES_ExitApp` on an external-application
 task).
