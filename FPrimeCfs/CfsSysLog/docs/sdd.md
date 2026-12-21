@@ -214,7 +214,7 @@ Changes outside the module:
 | `FPrimeCfs/Subtopologies/CfsCore/SubtopologyTopologyDefs.hpp` | Includes `FPrimeCfs/CfsSysLog/CfsSysLogAssertHook.hpp` |
 | `FPrimeCfs/Subtopologies/CfsCore/CMakeLists.txt` | Depends on `FPrimeCfs_CfsSysLog` |
 | `config/FPrimeCfsConfig/CMakeLists.txt` | Registers `CfsSysLogCfg.hpp` as a configuration header |
-| `.github/workflows/ci.yml` | Runs the integration tests of the reference deployment, which include `test/int/cfs_syslog_integration_test.py` |
+| `.github/workflows/ci.yml` | Runs the integration tests of `fprime_cfs_reference` at its `devel` branch. They include `test/int/cfs_syslog_integration_test.py` from the reference revision that adds `test/int/test_cfs_syslog.py`; until that revision is on `devel` no workflow of this repository runs the test |
 | `README.md` | Lists the library |
 | `FPrimeCfs/Subtopologies/CfsCore/docs/sdd.md` | States that `fatalAdapter` installs the hook |
 | `.gitignore` | Ignores Python bytecode caches |

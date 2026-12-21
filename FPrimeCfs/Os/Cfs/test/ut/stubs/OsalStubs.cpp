@@ -156,6 +156,12 @@ bool isUnlinked(const std::string& key) {
     return key.compare(0, std::strlen(UNLINKED_PREFIX), UNLINKED_PREFIX) == 0;
 }
 
+// Whether a path names a directory by its form: a trailing slash, as in `/cf/d/`
+bool namesDirectory(const char* path) {
+    const size_t length = std::strlen(path);
+    return length > 1 && path[length - 1] == '/';
+}
+
 // Entries of a directory as readdir reports them. The order is not defined: `.` follows the first entry and `..`
 // comes last
 std::vector<std::string> entriesOf(const Fake& f, const std::string& path) {
@@ -453,6 +459,29 @@ unsigned int totalCalls() {
 
 }  // namespace OsalStub
 
+// Node of a path as the host file system resolves it: a path with a trailing slash names a directory only (ENOTDIR
+// for a file)
+std::map<std::string, Node>::iterator lookup(Fake& f, const char* path) {
+    const auto found = f.nodes.find(resolved(path));
+    return (found != f.nodes.end() && namesDirectory(path) && !found->second.directory) ? f.nodes.end() : found;
+}
+
+// Takes the name from a node, as unlink(2): files that are open on it keep the content until their last close
+void unlink(Fake& f, std::map<std::string, Node>::iterator node) {
+    std::string unlinked;
+    for (auto& file : f.files) {
+        if (file.second.path == node->first) {
+            if (unlinked.empty()) {
+                f.lastUnlinked++;
+                unlinked = UNLINKED_PREFIX + std::to_string(f.lastUnlinked);
+                f.nodes[unlinked] = node->second;
+            }
+            file.second.path = unlinked;
+        }
+    }
+    f.nodes.erase(node);
+}
+
 using OsalStub::Call;
 
 extern "C" {
@@ -480,13 +509,16 @@ int32 OS_OpenCreate(osal_id_t* filedes, const char* path, int32 flags, int32 acc
     if (status != OS_SUCCESS) {
         return status;
     }
-    auto found = f.nodes.find(path);
+    const std::string name = resolved(path);
+    auto found = lookup(f, path);
     bool failed = false;
     if (found == f.nodes.end()) {
-        const auto parent = f.nodes.find(parentOf(path));
-        failed = (flags & OS_FILE_FLAG_CREATE) == 0 || parent == f.nodes.end() || !parent->second.directory;
+        // As open(2): a path with a trailing slash names no file, to open or to create
+        const auto parent = f.nodes.find(parentOf(name));
+        failed = (flags & OS_FILE_FLAG_CREATE) == 0 || namesDirectory(path) || parent == f.nodes.end() ||
+                 !parent->second.directory;
         if (!failed) {
-            found = f.nodes.insert(std::make_pair(std::string(path), Node{false, ""})).first;
+            found = f.nodes.insert(std::make_pair(name, Node{false, ""})).first;
         }
     } else if (found->second.directory) {
         // As open(2): a directory opens read-only (reads then fail) and not for writing
@@ -499,7 +531,7 @@ int32 OS_OpenCreate(osal_id_t* filedes, const char* path, int32 flags, int32 acc
     if ((flags & OS_FILE_FLAG_TRUNCATE) != 0) {
         found->second.content.clear();
     }
-    f.files[id] = OpenFile{path, 0, access_mode};
+    f.files[id] = OpenFile{name, 0, access_mode};
     *filedes = id;
     return OS_SUCCESS;
 }
@@ -666,7 +698,7 @@ int32 OS_stat(const char* path, os_fstat_t* filestats) {
     }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
-    const auto found = f.nodes.find(resolved(path));
+    const auto found = lookup(f, path);
     if (found == f.nodes.end()) {
         return OS_ERROR;
     }
@@ -687,23 +719,11 @@ int32 OS_remove(const char* path) {
     }
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
-    const auto found = f.nodes.find(path);
-    if (found == f.nodes.end() || (found->second.directory && hasChildren(f, path))) {
+    const auto found = lookup(f, path);
+    if (found == f.nodes.end() || (found->second.directory && hasChildren(f, found->first))) {
         return OS_ERROR;
     }
-    // As unlink(2): open files keep the content
-    std::string unlinked;
-    for (auto& file : f.files) {
-        if (file.second.path == path) {
-            if (unlinked.empty()) {
-                f.lastUnlinked++;
-                unlinked = UNLINKED_PREFIX + std::to_string(f.lastUnlinked);
-                f.nodes[unlinked] = found->second;
-            }
-            file.second.path = unlinked;
-        }
-    }
-    f.nodes.erase(found);
+    unlink(f, found);
     return OS_SUCCESS;
 }
 
@@ -720,10 +740,14 @@ int32 OS_rename(const char* old_filename, const char* new_filename) {
     std::lock_guard<std::mutex> lock(f.guard);
     const std::string source = resolved(old_filename);
     const std::string destination = resolved(new_filename);
-    const auto found = f.nodes.find(source);
+    const auto found = lookup(f, old_filename);
     const auto parent = f.nodes.find(parentOf(destination));
     if (found == f.nodes.end() || volumeOf(source) != volumeOf(destination) || parent == f.nodes.end() ||
         !parent->second.directory) {
+        return OS_ERROR;
+    }
+    // A file does not take a name with a trailing slash
+    if (namesDirectory(new_filename) && !found->second.directory) {
         return OS_ERROR;
     }
     if (source == destination) {
@@ -739,6 +763,10 @@ int32 OS_rename(const char* old_filename, const char* new_filename) {
     if (destination.compare(0, source.size() + 1, source + "/") == 0) {
         return OS_ERROR;
     }
+    // Files that are open on a replaced file keep its content
+    if (replaced != f.nodes.end()) {
+        unlink(f, replaced);
+    }
     // The node moves, and with a directory everything below it
     std::map<std::string, Node> moved;
     for (auto node = f.nodes.begin(); node != f.nodes.end();) {
@@ -753,11 +781,17 @@ int32 OS_rename(const char* old_filename, const char* new_filename) {
     for (const auto& node : moved) {
         f.nodes[node.first] = node.second;
     }
-    // Open files follow their file
+    // Open files and directories follow their file or directory
     for (auto& file : f.files) {
         const bool below = file.second.path.compare(0, source.size() + 1, source + "/") == 0;
         if (file.second.path == source || below) {
             file.second.path = destination + file.second.path.substr(source.size());
+        }
+    }
+    for (auto& dir : f.dirs) {
+        const bool below = dir.second.path.compare(0, source.size() + 1, source + "/") == 0;
+        if (dir.second.path == source || below) {
+            dir.second.path = destination + dir.second.path.substr(source.size());
         }
     }
     return OS_SUCCESS;
@@ -778,7 +812,7 @@ int32 OS_mkdir(const char* path, uint32 access) {
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const std::string name = resolved(path);
-    const auto found = f.nodes.find(name);
+    const auto found = lookup(f, path);
     if (found != f.nodes.end()) {
         return found->second.directory ? OS_SUCCESS : OS_ERROR;
     }
@@ -801,7 +835,7 @@ int32 OS_rmdir(const char* path) {
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const std::string name = resolved(path);
-    const auto found = f.nodes.find(name);
+    const auto found = lookup(f, path);
     if (found == f.nodes.end() || !found->second.directory || hasChildren(f, name)) {
         return OS_ERROR;
     }
@@ -820,7 +854,7 @@ int32 OS_DirectoryOpen(osal_id_t* dir_id, const char* path) {
     Fake& f = fake();
     std::lock_guard<std::mutex> lock(f.guard);
     const std::string name = resolved(path);
-    const auto found = f.nodes.find(name);
+    const auto found = lookup(f, path);
     if (found == f.nodes.end() || !found->second.directory) {
         return OS_ERROR;
     }

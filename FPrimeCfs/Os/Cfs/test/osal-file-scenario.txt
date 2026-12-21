@@ -90,6 +90,8 @@ seek 0 abs -> NOT_OPENED NOT_OPENED 0
 # A directory opened as a file
 open /cf/probe OPEN_READ -> OP_OK
 read 4 -> OTHER_ERROR 0 -
+size -> OTHER_ERROR 0 OP_OK 0
+seek 5 abs -> OP_OK OP_OK 5
 close ->
 open /cf/probe OPEN_WRITE -> OTHER_ERROR
 open /cf/probe OPEN_CREATE -> FILE_EXISTS
@@ -236,6 +238,41 @@ seek 20 abs -> OP_OK OP_OK 20
 write tail -> OP_OK 4
 size -> OP_OK 24 OP_OK 24
 close ->
+# --- A trailing slash names a directory only -----------------------------------
+fs GET_PATH_TYPE /cf/probe/m/ -> DOESNT_EXIST 3
+fs GET_FILE_SIZE /cf/probe/m/ -> DOESNT_EXIST 0
+fs REMOVE_DIRECTORY /cf/probe/m/ -> DOESNT_EXIST 0
+fs REMOVE_FILE /cf/probe/m/ -> DOESNT_EXIST 0
+fs RENAME /cf/probe/m/ /cf/probe/x -> DOESNT_EXIST 0
+fs RENAME /cf/probe/m /cf/probe/x/ -> OTHER_ERROR 0
+diropen /cf/probe/m/ READ -> DOESNT_EXIST
+open /cf/probe/m/ OPEN_READ -> DOESNT_EXIST
+open /cf/probe/x/ OPEN_CREATE -> OTHER_ERROR
+fs GET_PATH_TYPE /cf/probe/m -> OP_OK 0
+fs GET_PATH_TYPE /cf/probe/x -> DOESNT_EXIST 3
+open /cf/probe/e/ OPEN_READ -> OP_OK
+close ->
+# --- Rename onto an open file, and of an open directory -------------------------
+open /cf/probe/o1 OPEN_CREATE -> OP_OK
+write old -> OP_OK 3
+close ->
+open /cf/probe/o2 OPEN_CREATE -> OP_OK
+write NEW -> OP_OK 3
+close ->
+open /cf/probe/o1 OPEN_READ -> OP_OK
+fs RENAME /cf/probe/o2 /cf/probe/o1 -> OP_OK 0
+read 3 -> OP_OK 3 old
+close ->
+open /cf/probe/o1 OPEN_READ -> OP_OK
+read 3 -> OP_OK 3 NEW
+close ->
+fs REMOVE_FILE /cf/probe/o1 -> OP_OK 0
+diropen /cf/probe/e READ -> OP_OK
+fs RENAME /cf/probe/e /cf/probe/e2 -> OP_OK 0
+dirrewind -> OP_OK
+dirlist -> a NO_MORE_FILES
+dirclose ->
+fs RENAME /cf/probe/e2 /cf/probe/e -> OP_OK 0
 # --- Paths on no volume --------------------------------------------------------
 fs GET_FREE_SPACE /nowhere -> INVALID_PATH 0
 fs GET_PATH_TYPE /nowhere/x -> INVALID_PATH 3
@@ -270,3 +307,5 @@ fs REMOVE_FILE /cf/probe/m -> OP_OK 0
 fs REMOVE_DIRECTORY /cf/probe -> OP_OK 0
 fs GET_PATH_TYPE /cf/probe -> DOESNT_EXIST 3
 fs GET_PATH_TYPE /ram/probe -> DOESNT_EXIST 3
+# The last step: a run that does not reach it is incomplete
+end ->

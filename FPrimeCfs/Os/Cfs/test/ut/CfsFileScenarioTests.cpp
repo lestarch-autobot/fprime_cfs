@@ -295,6 +295,9 @@ class CfsFileScenarioTest : public CfsOsalTest {
             this->m_directory.close();
             return {};
         }
+        if (kind == "end") {
+            return {};
+        }
         ADD_FAILURE() << "Unknown scenario step " << kind;
         return {};
     }
@@ -323,6 +326,7 @@ TEST_F(CfsFileScenarioTest, FakeAgreesWithRealOsal) {
     std::string line;
     unsigned int number = 0;
     unsigned int steps = 0;
+    std::string last;
     while (std::getline(scenario, line)) {
         number++;
         line = line.substr(0, line.find('#'));
@@ -336,8 +340,11 @@ TEST_F(CfsFileScenarioTest, FakeAgreesWithRealOsal) {
         EXPECT_TRUE(matches(actual, expected))
             << "line " << number << ": " << join(step) << " -> " << join(actual) << ", expected " << join(expected);
         steps++;
+        last = step.at(0);
     }
     EXPECT_GT(steps, 0u);
+    // A scenario cut short lacks its last step
+    EXPECT_EQ(last, "end");
     // The scenario closes what it opens, and no step asserted
     EXPECT_EQ(OsalStub::liveObjects(OsalStub::FILE_OBJECT), 0u);
     EXPECT_EQ(OsalStub::liveObjects(OsalStub::DIR_OBJECT), 0u);
